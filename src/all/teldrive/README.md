@@ -13,3 +13,5 @@ Open the extension settings and enter:
 The extension lists folders and video files, searches file names, traverses folders recursively for episodes, and opens the Teldrive content endpoint directly. Playback requests include the API key header. HTTP Range requests are passed through to the player and Teldrive server.
 
 The API URL and API key must be configured before browsing. Encrypted-file playback has not been independently verified against a live Teldrive server.
+
+<!-- CI rebuild trigger: signing secrets configured. -->
