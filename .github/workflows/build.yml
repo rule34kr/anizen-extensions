@@ -138,6 +138,13 @@ jobs:
           name: teldrive-release
           path: artifacts
 
+      - name: Set up Java
+        if: steps.signing.outputs.available == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: temurin
+
       - name: Set up Python
         if: steps.signing.outputs.available == 'true'
         uses: actions/setup-python@v5
@@ -150,9 +157,13 @@ jobs:
         with:
           packages: "platform-tools build-tools;36.0.0"
 
-      - name: Generate extension catalog
+      - name: Generate extension catalog and AniZen repo metadata
         if: steps.signing.outputs.available == 'true'
         working-directory: upstream
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
         run: |
           mkdir -p "$HOME/apk-artifacts"
           cp ../artifacts/* "$HOME/apk-artifacts/"
@@ -160,6 +171,23 @@ jobs:
           python .github/scripts/create-repo.py
           test -f repo/index.min.json
           test -n "$(find repo/apk -name '*.apk' -print -quit)"
+
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/teldrive-signing.jks"
+          chmod 600 "$RUNNER_TEMP/teldrive-signing.jks"
+          FINGERPRINT="$(keytool -exportcert -keystore "$RUNNER_TEMP/teldrive-signing.jks" -alias "$ALIAS" -storepass "$KEY_STORE_PASSWORD" | sha256sum | cut -d ' ' -f 1)"
+          test "${#FINGERPRINT}" -eq 64
+
+          cat > repo/repo.json <<EOF
+          {
+            "name": "Teldrive Extensions",
+            "shortName": "teldrive",
+            "website": "https://github.com/rule34kr/anizen-extensions",
+            "signingKeyFingerprint": "$FINGERPRINT"
+          }
+          EOF
+
+          python -m json.tool repo/repo.json >/dev/null
+          echo "Generated AniZen repo.json with signing certificate fingerprint."
 
       - name: Publish repo branch
         if: steps.signing.outputs.available == 'true'
