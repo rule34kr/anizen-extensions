@@ -76,11 +76,18 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout source repository
+      - name: Checkout this repository
         uses: actions/checkout@v4
         with:
           path: project
           fetch-depth: 0
+
+      - name: Checkout extension build scripts
+        uses: actions/checkout@v4
+        with:
+          repository: salmanbappi/sb-extensions-source
+          ref: master
+          path: upstream
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
@@ -96,45 +103,30 @@ jobs:
       - name: Set up Android SDK tools
         uses: android-actions/setup-android@v3
 
-      - name: Prepare repository branch
+      - name: Generate extension catalog
+        working-directory: upstream
         run: |
-          cd project
+          mkdir -p "$HOME/apk-artifacts"
+          cp ../artifacts/* "$HOME/apk-artifacts/"
+          python .github/scripts/move-built-apks.py
+          python .github/scripts/create-repo.py
+          test -f repo/index.min.json
+          test -n "$(find repo/apk -name '*.apk' -print -quit)"
+
+      - name: Publish repo branch
+        working-directory: project
+        run: |
           git fetch origin repo || true
           if git show-ref --verify --quiet refs/remotes/origin/repo; then
             git switch --track origin/repo
+            git rm -rf .
           else
             git switch --orphan repo
             git rm -rf . >/dev/null 2>&1 || true
           fi
-          mkdir -p repo/apk repo/icon
-          find ../artifacts -name '*.apk' -exec cp {} repo/apk/ \;
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          info = json.loads(Path("../artifacts/keiyoushi-source-info.json").read_text(encoding="utf-8"))
-          Path("output.json").write_text(json.dumps({info["packageName"]: info["sources"]}, ensure_ascii=False), encoding="utf-8")
-          PY
-          cp project/.github/scripts/create-repo.py .github-create-repo.py 2>/dev/null || true
-
-      - name: Generate legacy AniZen catalog
-        working-directory: project
-        run: |
-          mkdir -p repo/apk repo/icon
-          cp ../project/repo/apk/*.apk repo/apk/
-          cp ../artifacts/keiyoushi-source-info.json .
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          info = json.loads(Path("keiyoushi-source-info.json").read_text(encoding="utf-8"))
-          Path("output.json").write_text(json.dumps({info["packageName"]: info["sources"]}, ensure_ascii=False), encoding="utf-8")
-          PY
-          python .github/scripts/create-repo.py
-
-      - name: Publish catalog branch
-        working-directory: project
-        run: |
+          cp -a ../upstream/repo/. .
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add repo output.json
-          git commit -m "Publish Teldrive extension catalog" || echo "No catalog changes"
+          git add -A
+          git commit -m "Publish Teldrive extension catalog"
           git push origin HEAD:repo
