@@ -63,6 +63,10 @@ jobs:
           rm -rf upstream/src/all/teldrive
           cp -a project/src/all/teldrive upstream/src/all/teldrive
 
+      - name: Apply upstream Kotlin formatting
+        working-directory: upstream
+        run: ./gradlew --no-daemon :src:all:teldrive:spotlessApply
+
       - name: Build Teldrive APK
         working-directory: upstream
         env:
