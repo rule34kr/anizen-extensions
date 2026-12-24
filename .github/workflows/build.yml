@@ -31,16 +31,25 @@ jobs:
           ref: master
           path: upstream
 
-      - name: Install signing key
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          java-version: "25"
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install signing key when configured
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
-          if [ -z "$SIGNING_KEY" ]; then
-            echo "::error::SIGNING_KEY repository secret is required."
-            exit 1
+          if [ -n "$SIGNING_KEY" ]; then
+            printf '%s' "$SIGNING_KEY" | base64 --decode > upstream/signingkey.jks
+            chmod 600 upstream/signingkey.jks
+          else
+            echo "No SIGNING_KEY configured; building with the upstream debug-signing fallback for compile verification only."
           fi
-          printf '%s' "$SIGNING_KEY" | base64 --decode > upstream/signingkey.jks
-          chmod 600 upstream/signingkey.jks
 
       - name: Copy Teldrive module
         run: |
@@ -74,6 +83,7 @@ jobs:
 
   publish:
     needs: build
+    if: ${{ secrets.SIGNING_KEY != '' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout this repository
