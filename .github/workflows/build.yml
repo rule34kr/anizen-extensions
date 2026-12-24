@@ -1,0 +1,140 @@
+name: Build Teldrive Extension
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/all/teldrive/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: teldrive-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Checkout extension build environment
+        uses: actions/checkout@v4
+        with:
+          repository: salmanbappi/sb-extensions-source
+          ref: master
+          path: upstream
+
+      - name: Install signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::SIGNING_KEY repository secret is required."
+            exit 1
+          fi
+          printf '%s' "$SIGNING_KEY" | base64 --decode > upstream/signingkey.jks
+          chmod 600 upstream/signingkey.jks
+
+      - name: Copy Teldrive module
+        run: |
+          rm -rf upstream/src/all/teldrive
+          cp -a project/src/all/teldrive upstream/src/all/teldrive
+
+      - name: Build Teldrive APK
+        working-directory: upstream
+        env:
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :src:all:teldrive:assembleRelease
+
+      - name: Collect APK and source metadata
+        working-directory: upstream
+        run: |
+          mkdir -p "$RUNNER_TEMP/teldrive-artifacts"
+          find src/all/teldrive/build/outputs/apk -name '*.apk' -exec cp {} "$RUNNER_TEMP/teldrive-artifacts/" \;
+          cp src/all/teldrive/build/keiyoushi-source-info.json "$RUNNER_TEMP/teldrive-artifacts/"
+          test -n "$(find "$RUNNER_TEMP/teldrive-artifacts" -name '*.apk' -print -quit)"
+          test -f "$RUNNER_TEMP/teldrive-artifacts/keiyoushi-source-info.json"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: teldrive-release
+          path: ${{ runner.temp }}/teldrive-artifacts/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          path: project
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: teldrive-release
+          path: artifacts
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Set up Android SDK tools
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare repository branch
+        run: |
+          cd project
+          git fetch origin repo || true
+          if git show-ref --verify --quiet refs/remotes/origin/repo; then
+            git switch --track origin/repo
+          else
+            git switch --orphan repo
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          mkdir -p repo/apk repo/icon
+          find ../artifacts -name '*.apk' -exec cp {} repo/apk/ \;
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          info = json.loads(Path("../artifacts/keiyoushi-source-info.json").read_text(encoding="utf-8"))
+          Path("output.json").write_text(json.dumps({info["packageName"]: info["sources"]}, ensure_ascii=False), encoding="utf-8")
+          PY
+          cp project/.github/scripts/create-repo.py .github-create-repo.py 2>/dev/null || true
+
+      - name: Generate legacy AniZen catalog
+        working-directory: project
+        run: |
+          mkdir -p repo/apk repo/icon
+          cp ../project/repo/apk/*.apk repo/apk/
+          cp ../artifacts/keiyoushi-source-info.json .
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          info = json.loads(Path("keiyoushi-source-info.json").read_text(encoding="utf-8"))
+          Path("output.json").write_text(json.dumps({info["packageName"]: info["sources"]}, ensure_ascii=False), encoding="utf-8")
+          PY
+          python .github/scripts/create-repo.py
+
+      - name: Publish catalog branch
+        working-directory: project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add repo output.json
+          git commit -m "Publish Teldrive extension catalog" || echo "No catalog changes"
+          git push origin HEAD:repo
