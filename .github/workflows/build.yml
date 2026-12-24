@@ -148,7 +148,7 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools;build-tools"
+          packages: "platform-tools build-tools"
 
       - name: Generate extension catalog
         if: steps.signing.outputs.available == 'true'
