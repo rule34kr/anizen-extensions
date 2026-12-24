@@ -19,11 +19,17 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      - name: Configure SHA-256 Git object format for this repository
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout this repository
         uses: actions/checkout@v4
         with:
           ref: main
           path: project
+
+      - name: Restore SHA-1 Git object format for upstream checkout
+        run: git config --global init.defaultObjectFormat sha1
 
       - name: Checkout extension build environment
         uses: actions/checkout@v4
@@ -98,12 +104,20 @@ jobs:
             echo "Skipping repo publication: add SIGNING_KEY and the related signing secrets first."
           fi
 
+      - name: Configure SHA-256 Git object format for this repository
+        if: steps.signing.outputs.available == 'true'
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout this repository
         if: steps.signing.outputs.available == 'true'
         uses: actions/checkout@v4
         with:
           path: project
           fetch-depth: 0
+
+      - name: Restore SHA-1 Git object format for upstream checkout
+        if: steps.signing.outputs.available == 'true'
+        run: git config --global init.defaultObjectFormat sha1
 
       - name: Checkout extension build scripts
         if: steps.signing.outputs.available == 'true'
