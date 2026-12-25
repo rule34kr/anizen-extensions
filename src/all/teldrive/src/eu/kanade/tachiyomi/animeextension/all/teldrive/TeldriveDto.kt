@@ -40,4 +40,5 @@ class TeldriveLink(
     val encrypted: Boolean = false,
     val parentId: String? = null,
     val parentPath: String? = null,
+    val folderRole: String? = null,
 )
