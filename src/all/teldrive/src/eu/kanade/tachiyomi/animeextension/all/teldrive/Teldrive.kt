@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import keiyoushi.source.AniSource
+import keiyoushi.source.model.SAnimeSeasonUpdate
 import keiyoushi.source.model.SAnimeUpdate
 import keiyoushi.utils.LazyMutable
 import keiyoushi.utils.addListPreference
@@ -50,9 +51,6 @@ class Teldrive(private val suffix: String) :
 
     private val isStreamerStructure: Boolean
         get() = preferences.folderStructure == FOLDER_STRUCTURE_STREAMER
-
-    override val supportsRelatedAnimes: Boolean
-        get() = isStreamerStructure
 
     override var baseUrl by LazyMutable { apiBaseUrl.ifBlank { "https://teldrive.invalid" } }
     override val lang = "all"
@@ -127,7 +125,7 @@ class Teldrive(private val suffix: String) :
                     } else {
                         FOLDER_ROLE_ANIME
                     }
-                    url = file.toLink().copy(folderRole = folderRole).toJsonString()
+                    url = file.toLink().withFolderRole(folderRole).toJsonString()
                 }
             }
         return AnimesPage(animeList, response.nextCursor != null)
@@ -237,22 +235,32 @@ class Teldrive(private val suffix: String) :
         return SAnimeUpdate(updatedAnime, episodeList)
     }
 
-    override suspend fun fetchRelatedAnimeList(anime: SAnime): List<SAnime> {
+    override suspend fun fetchAnimeSeasonUpdate(
+        anime: SAnime,
+        seasons: List<SAnime>,
+        fetchDetails: Boolean,
+        fetchSeasons: Boolean,
+    ): SAnimeSeasonUpdate {
         val link = anime.url.parseAs<TeldriveLink>()
         if (!isStreamerStructure || link.folderRole != FOLDER_ROLE_STREAMER || link.kind != "folder") {
-            return emptyList()
+            return SAnimeSeasonUpdate(anime, seasons)
         }
 
-        return listFolderFiles(link.id)
+        val files = if (fetchDetails) listFolderFiles(link.id) else emptyList()
+        val updatedAnime = if (fetchDetails) applyNfoMetadata(anime, files, link.id) else anime
+        if (!fetchSeasons) return SAnimeSeasonUpdate(updatedAnime, seasons)
+
+        val seasonList = listFolderFiles(link.id)
             .filter { it.kind == "folder" && it.status == "active" }
             .map { folder ->
                 val childFiles = listFolderFiles(folder.id)
                 val childAnime = SAnime.create().apply {
                     title = folder.name
-                    url = folder.toLink().copy(folderRole = FOLDER_ROLE_ANIME).toJsonString()
+                    url = folder.toLink().withFolderRole(FOLDER_ROLE_ANIME).toJsonString()
                 }
                 applyNfoMetadata(childAnime, childFiles, folder.id)
             }
+        return SAnimeSeasonUpdate(updatedAnime, seasonList)
     }
 
     private suspend fun applyNfoMetadata(anime: SAnime, files: List<TeldriveFile>, folderId: String): SAnime {
@@ -318,7 +326,7 @@ class Teldrive(private val suffix: String) :
         )
     }
 
-    private fun contentUrl(link: TeldriveLink): String {
+    private fun TeldriveLink.withFolderRole(role: String): TeldriveLink = TeldriveLink(\n        id = id,\n        name = name,\n        kind = kind,\n        size = size,\n        encrypted = encrypted,\n        parentId = parentId,\n        parentPath = parentPath,\n        folderRole = role,\n    )\n\n    private fun contentUrl(link: TeldriveLink): String {
         checkConfiguration()
         return apiBaseUrl.toHttpUrl().newBuilder()
             .addPathSegment("v1")
