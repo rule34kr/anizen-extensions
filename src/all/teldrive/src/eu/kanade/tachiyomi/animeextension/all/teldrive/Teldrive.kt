@@ -283,7 +283,7 @@ class Teldrive(private val suffix: String) :
                 cursor?.let { addQueryParameter("cursor", it) }
             }
             .build()
-        val response = client.get(url, apiHeaders, ensureSuccess = false)
+        val response = client.get(url, apiHeaders)
         if (!response.isSuccessful) {
             val message = runCatching { response.body.string() }.getOrDefault("")
             val code = response.code
