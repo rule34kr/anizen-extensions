@@ -162,7 +162,13 @@ class Teldrive(private val suffix: String) :
         if (!fetchEpisodes) return SAnimeUpdate(updatedAnime, episodes)
 
         val videoFiles = files.filter { it.kind == "file" && it.isVideo() }
-            .sortedWith(compareBy<TeldriveFile> { it.episodeNumber() ?: Float.MAX_VALUE }.thenBy { it.name.lowercase() })
+            .sortedWith(
+                compareBy<TeldriveFile> { it.seasonGroupOrder().first }
+                    .thenBy { it.seasonGroupOrder().second }
+                    .thenBy { it.parentPath.orEmpty().lowercase() }
+                    .thenBy { it.episodeNumber() ?: Float.MAX_VALUE }
+                    .thenBy { it.name.lowercase() },
+            )
 
         val episodeList = videoFiles.mapIndexed { index, file ->
             val episodeNfo = files.firstOrNull {
@@ -171,7 +177,25 @@ class Teldrive(private val suffix: String) :
                     (it.parentId == file.parentId || it.parentId == null || file.parentId == null)
             }?.let { readNfo(it) }
             SEpisode.create().apply {
-                name = episodeNfo?.textOf("title") ?: file.name
+                val folderMarker = file.seasonFolderMarker()
+                val fileHasSeasonMarker = SEASON_GROUP_REGEX.containsMatchIn(file.name)
+                val fileHasSpecialMarker = SPECIAL_FOLDER_REGEX.containsMatchIn(file.name)
+                name = buildString {
+                    if (!fileHasSeasonMarker) {
+                        val marker = if (fileHasSpecialMarker) "Season 0" else folderMarker
+                        if (marker != null) {
+                            append(marker)
+                            append(" - ")
+                        }
+                    }
+                    append(file.name)
+                    episodeNfo?.textOf("title")
+                        ?.takeIf { it.isNotBlank() && !file.nameWithoutExtension().contains(it, ignoreCase = true) }
+                        ?.let {
+                            append(" — ")
+                            append(it)
+                        }
+                }
                 url = file.toLink().toJsonString()
                 episode_number = file.episodeNumber() ?: (index + 1).toFloat()
                 scanlator = buildString {
@@ -346,7 +370,28 @@ class Teldrive(private val suffix: String) :
 
     private fun TeldriveFile.isSubtitle(): Boolean = name.substringAfterLast('.', "").lowercase() in SUBTITLE_EXTENSIONS
 
-    private fun TeldriveFile.episodeNumber(): Float? = EPISODE_NUMBER_REGEX.find(name)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+    private fun TeldriveFile.episodeNumber(): Float? = episodeNumberFrom(name)?.second
+
+    private fun TeldriveFile.seasonFolderMarker(): String? {
+        val path = parentPath.orEmpty().replace('\\', '/')
+        val segments = path.split('/').filter { it.isNotBlank() }
+        val seasonSegment = segments.lastOrNull { SEASON_GROUP_REGEX.containsMatchIn(it) }
+        if (seasonSegment != null) {
+            val number = SEASON_GROUP_REGEX.find(seasonSegment)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (number != null) return "Season $number"
+        }
+        val specialSegment = segments.lastOrNull { SPECIAL_FOLDER_REGEX.containsMatchIn(it) }
+        return if (specialSegment != null) "Season 0" else null
+    }
+
+    private fun TeldriveFile.seasonGroupOrder(): Pair<Int, Int> {
+        val ownSeason = SEASON_GROUP_REGEX.find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val pathSeason = seasonFolderMarker()?.removePrefix("Season ")?.toIntOrNull()
+        val season = ownSeason ?: pathSeason
+        if (season != null && season > 0) return 0 to season
+        if (season == 0 || SPECIAL_FOLDER_REGEX.containsMatchIn(name) || seasonFolderMarker() == "Season 0") return 1 to 0
+        return 2 to 0
+    }
 
     private fun TeldriveFile.matchesEpisode(videoName: String): Boolean {
         val videoEpisode = episodeNumberFrom(videoName) ?: return false
@@ -356,8 +401,9 @@ class Teldrive(private val suffix: String) :
     }
 
     private fun episodeNumberFrom(fileName: String): Pair<Int?, Float>? {
-        val season = SEASON_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val episode = EPISODE_NUMBER_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+        val season = SEASON_GROUP_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val episode = EPISODE_TOKEN_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+            ?: NUMBERED_FILE_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
             ?: return null
         return season to episode
     }
@@ -398,8 +444,10 @@ class Teldrive(private val suffix: String) :
             "mkv", "mp4", "m4v", "webm", "avi", "mov", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg", "ogv",
         )
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
-        private val SEASON_REGEX = Regex("""(?i)\bS(\d{1,2})\b""")
-        private val EPISODE_NUMBER_REGEX = Regex("""(?i)\bEP?\.?[ ._-]*(\d+(?:\.\d+)?)(?!\d)""")
+        private val SEASON_GROUP_REGEX = Regex("""(?i)(?:^|\b|\s|\[|_|/|\\)(?:s|season\s*)(\d+)(?:\s|e|x|\||-|\.|\b|\]|_|/|\\|$)""")
+        private val SPECIAL_FOLDER_REGEX = Regex("""(?i)(?:^|[\s._/\\-])(specials?|ova|oav|omake|recap|summary)(?:$|[\s._/\\-])""")
+        private val EPISODE_TOKEN_REGEX = Regex("""(?i)\b(?:EP(?:ISODE)?|E)\.?[ ._-]*(\d+(?:\.\d+)?)(?!\d)""")
+        private val NUMBERED_FILE_REGEX = Regex("""^\s*(\d+(?:\.\d+)?)(?!\d)""")
         private val LANGUAGE_REGEX = Regex("""(?i)(?:[._ -])(ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)(?:[._ -]|$)""")
     }
 }
