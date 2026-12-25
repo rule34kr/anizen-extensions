@@ -326,7 +326,18 @@ class Teldrive(private val suffix: String) :
         )
     }
 
-    private fun TeldriveLink.withFolderRole(role: String): TeldriveLink = TeldriveLink(\n        id = id,\n        name = name,\n        kind = kind,\n        size = size,\n        encrypted = encrypted,\n        parentId = parentId,\n        parentPath = parentPath,\n        folderRole = role,\n    )\n\n    private fun contentUrl(link: TeldriveLink): String {
+    private fun TeldriveLink.withFolderRole(role: String): TeldriveLink = TeldriveLink(
+        id = id,
+        name = name,
+        kind = kind,
+        size = size,
+        encrypted = encrypted,
+        parentId = parentId,
+        parentPath = parentPath,
+        folderRole = role,
+    )
+
+    private fun contentUrl(link: TeldriveLink): String {
         checkConfiguration()
         return apiBaseUrl.toHttpUrl().newBuilder()
             .addPathSegment("v1")
