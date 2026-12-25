@@ -48,6 +48,12 @@ class Teldrive(private val suffix: String) :
     private val displayName: String
         get() = preferences.displayName.ifBlank { suffix }
 
+    private val isStreamerStructure: Boolean
+        get() = preferences.folderStructure == FOLDER_STRUCTURE_STREAMER
+
+    override val supportsRelatedAnimes: Boolean
+        get() = isStreamerStructure
+
     override var baseUrl by LazyMutable { apiBaseUrl.ifBlank { "https://teldrive.invalid" } }
     override val lang = "all"
     override val name: String
@@ -113,8 +119,15 @@ class Teldrive(private val suffix: String) :
             .filter { it.kind == "folder" || it.isVideo() }
             .map { file ->
                 SAnime.create().apply {
-                    title = file.name.withoutTrailingMetadata()
-                    url = file.toLink().toJsonString()
+                    title = file.name
+                    val folderRole = if (
+                        isStreamerStructure && scope == "folder" && file.kind == "folder"
+                    ) {
+                        FOLDER_ROLE_STREAMER
+                    } else {
+                        FOLDER_ROLE_ANIME
+                    }
+                    url = file.toLink().copy(folderRole = folderRole).toJsonString()
                 }
             }
         return AnimesPage(animeList, response.nextCursor != null)
@@ -155,6 +168,8 @@ class Teldrive(private val suffix: String) :
                     parentPath = link.parentPath,
                 ),
             )
+        } else if (link.folderRole == FOLDER_ROLE_STREAMER) {
+            listFolderFiles(link.id)
         } else {
             listAllFiles(link.id)
         }
@@ -163,7 +178,9 @@ class Teldrive(private val suffix: String) :
         } else {
             anime
         }
-        if (!fetchEpisodes) return SAnimeUpdate(updatedAnime, episodes)
+        if (link.folderRole == FOLDER_ROLE_STREAMER || !fetchEpisodes) {
+            return SAnimeUpdate(updatedAnime, if (link.folderRole == FOLDER_ROLE_STREAMER) emptyList() else episodes)
+        }
 
         val videoFiles = files.filter { it.kind == "file" && it.isVideo() }
             .sortedWith(
@@ -220,6 +237,24 @@ class Teldrive(private val suffix: String) :
         return SAnimeUpdate(updatedAnime, episodeList)
     }
 
+    override suspend fun fetchRelatedAnimeList(anime: SAnime): List<SAnime> {
+        val link = anime.url.parseAs<TeldriveLink>()
+        if (!isStreamerStructure || link.folderRole != FOLDER_ROLE_STREAMER || link.kind != "folder") {
+            return emptyList()
+        }
+
+        return listFolderFiles(link.id)
+            .filter { it.kind == "folder" && it.status == "active" }
+            .map { folder ->
+                val childFiles = listFolderFiles(folder.id)
+                val childAnime = SAnime.create().apply {
+                    title = folder.name
+                    url = folder.toLink().copy(folderRole = FOLDER_ROLE_ANIME).toJsonString()
+                }
+                applyNfoMetadata(childAnime, childFiles, folder.id)
+            }
+    }
+
     private suspend fun applyNfoMetadata(anime: SAnime, files: List<TeldriveFile>, folderId: String): SAnime {
         val coverNames = listOf("poster.jpg", "folder.jpg", "cover.jpg", "default.jpg")
         val coverFile = coverNames.firstNotNullOfOrNull { preferred ->
@@ -265,9 +300,7 @@ class Teldrive(private val suffix: String) :
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val link = hoster.internalData.parseAs<TeldriveLink>()
-        val siblingFiles = link.parentId?.let { parentId ->
-            listFolderFiles(parentId)
-        }.orEmpty()
+        val siblingFiles = listFolderFiles(link.parentId)
         val subtitleFiles = siblingFiles
             .filter { it.kind == "file" && it.isSubtitle() }
             .filter { it.matchesEpisode(link.name) }
@@ -308,7 +341,7 @@ class Teldrive(private val suffix: String) :
         return result
     }
 
-    private suspend fun listFolderFiles(parentId: String): List<TeldriveFile> {
+    private suspend fun listFolderFiles(parentId: String?): List<TeldriveFile> {
         val result = mutableListOf<TeldriveFile>()
         var cursor: String? = null
         do {
@@ -394,6 +427,14 @@ class Teldrive(private val suffix: String) :
             dialogTitle = "루트 폴더 이름"
             setDefaultValue("")
         }.also(screen::addPreference)
+        screen.addListPreference(
+            key = FOLDER_STRUCTURE_PREF,
+            default = FOLDER_STRUCTURE_FLAT,
+            title = "폴더 표시 구조",
+            summary = "이 인스턴스에서 Teldrive 폴더를 표시하는 방식을 선택합니다. 스트리머 구조에서는 스트리머 항목의 Recommendations에서 작품 폴더를 선택합니다.",
+            entries = listOf("기존 구조", "스트리머 → 작품"),
+            entryValues = listOf(FOLDER_STRUCTURE_FLAT, FOLDER_STRUCTURE_STREAMER),
+        )
     }
 
     private fun TeldriveFile.isVideo(): Boolean {
@@ -427,22 +468,42 @@ class Teldrive(private val suffix: String) :
     }
 
     private fun TeldriveFile.matchesEpisode(videoName: String): Boolean {
+        if (videoName.normalizedSubtitleStem() == nameWithoutExtension().normalizedSubtitleStem()) {
+            return true
+        }
         val videoEpisode = episodeNumberFrom(videoName) ?: return false
         val subtitleEpisode = episodeNumberFrom(name) ?: return false
         if (videoEpisode.second != subtitleEpisode.second) return false
         return videoEpisode.first == null || subtitleEpisode.first == null || videoEpisode.first == subtitleEpisode.first
     }
 
+    private fun String.normalizedSubtitleStem(): String {
+        var result = substringBeforeLast('.', this).trim()
+        result = result.replace(
+            Regex("""(?i)[._ -](?:ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)$"""),
+            "",
+        ).trim()
+        while (true) {
+            val cleaned = result.replace(TRAILING_METADATA_REGEX, "").trimEnd()
+            if (cleaned == result) break
+            result = cleaned
+        }
+        return result.lowercase().filter { it.isLetterOrDigit() }
+    }
+
     private fun episodeNumberFrom(fileName: String): Pair<Int?, Float>? {
-        val seasonEpisode = SEASON_EPISODE_REGEX.find(fileName)
+        val stem = fileName.substringBeforeLast('.', fileName)
+        val seasonEpisode = SEASON_EPISODE_REGEX.find(stem)
         if (seasonEpisode != null) {
             val season = seasonEpisode.groupValues[1].toIntOrNull()
             val episode = seasonEpisode.groupValues[2].toFloatOrNull()
             if (episode != null) return season to episode
         }
-        val season = SEASON_GROUP_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val episode = EPISODE_TOKEN_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
-            ?: NUMBERED_FILE_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+        val season = SEASON_GROUP_REGEX.find(stem)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val episode = KOREAN_EPISODE_REGEX.find(stem)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+            ?: EPISODE_TOKEN_REGEX.find(stem)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+            ?: HYPHEN_EPISODE_REGEX.find(stem)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+            ?: NUMBERED_FILE_REGEX.find(stem)?.groupValues?.getOrNull(1)?.toFloatOrNull()
             ?: return null
         return season to episode
     }
@@ -484,6 +545,9 @@ class Teldrive(private val suffix: String) :
     private val SharedPreferences.displayName: String
         get() = getString(DISPLAY_NAME_PREF, suffix) ?: suffix
 
+    private val SharedPreferences.folderStructure: String
+        get() = getString(FOLDER_STRUCTURE_PREF, FOLDER_STRUCTURE_FLAT) ?: FOLDER_STRUCTURE_FLAT
+
     companion object {
         internal const val EXTRA_SOURCES_COUNT_KEY = "teldrive_extra_sources_count"
         internal const val EXTRA_SOURCES_COUNT_DEFAULT = "3"
@@ -491,15 +555,22 @@ class Teldrive(private val suffix: String) :
         private const val API_URL_PREF = "teldrive_api_url"
         private const val API_KEY_PREF = "teldrive_api_key"
         private const val ROOT_FOLDER_PREF = "teldrive_root_folder_name"
+        private const val FOLDER_STRUCTURE_PREF = "teldrive_folder_structure"
+        private const val FOLDER_STRUCTURE_FLAT = "flat"
+        private const val FOLDER_STRUCTURE_STREAMER = "streamer"
+        private const val FOLDER_ROLE_STREAMER = "streamer"
+        private const val FOLDER_ROLE_ANIME = "anime"
         private val VIDEO_EXTENSIONS = setOf(
             "mkv", "mp4", "m4v", "webm", "avi", "mov", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg", "ogv",
         )
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
         private val SEASON_GROUP_REGEX = Regex("""(?i)(?:^|\b|\s|\[|_|/|\\)(?:s|season\s*)(\d+)(?:\s|e|x|\||-|\.|\b|\]|_|/|\\|$)""")
         private val SPECIAL_FOLDER_REGEX = Regex("""(?i)(?:^|[\s._/\\-])(specials?|ova|oav|omake|recap|summary)(?:$|[\s._/\\-])""")
-        private val SEASON_EPISODE_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])S(\d{1,2})[ ._-]*E(\d+(?:\.\d+)?)(?!\d)""")
-        private val EPISODE_TOKEN_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])(?:EP(?:ISODE)?|E)\.?[ ._-]*(\d+(?:\.\d+)?)(?!\d)""")
-        private val NUMBERED_FILE_REGEX = Regex("""^\s*(\d+(?:\.\d+)?)(?!\d)""")
+        private val SEASON_EPISODE_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])S(\d{1,2})[ ._-]*E(\d+(?:\.\d+)?)(?=$|[\s._()\[\]-])""")
+        private val EPISODE_TOKEN_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])(?:EP(?:ISODE)?|E)\.?[ ._-]*(\d+(?:\.\d+)?)(?=$|[\s._()\[\]-])""")
+        private val KOREAN_EPISODE_REGEX = Regex("""(\d+(?:\.\d+)?)\s*화(?=$|[\s._()\[\]-])""")
+        private val HYPHEN_EPISODE_REGEX = Regex("""(?:^|[\s._])-(\d{1,3}(?:\.\d+)?)(?=$|[\s._()\[\]])""")
+        private val NUMBERED_FILE_REGEX = Regex("""^\s*(\d+(?:\.\d+)?)(?=$|[\s._()\[\]-])""")
         private val LANGUAGE_REGEX = Regex("""(?i)(?:[._ -\[])(ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)(?:[._ -\]]|$)""")
         private val TRAILING_METADATA_REGEX = Regex("""\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*$""")
     }
