@@ -182,7 +182,6 @@ class Teldrive(private val suffix: String) :
             }?.let { readNfo(it) }
             SEpisode.create().apply {
                 val folderMarker = file.seasonFolderMarker()
-                val fileHasSeasonMarker = SEASON_GROUP_REGEX.containsMatchIn(file.name)
                 val fileHasSpecialMarker = SPECIAL_FOLDER_REGEX.containsMatchIn(file.name)
                 name = buildString {
                     val seasonNumber = SEASON_GROUP_REGEX.find(file.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
