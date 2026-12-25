@@ -180,6 +180,7 @@ class Teldrive(private val suffix: String) :
                     it.name.equals(file.nameWithoutExtension() + ".nfo", true) &&
                     (it.parentId == file.parentId || it.parentId == null || file.parentId == null)
             }?.let { readNfo(it) }
+            val episodeNumber = file.episodeNumber() ?: (index + 1).toFloat()
             SEpisode.create().apply {
                 val folderMarker = file.seasonFolderMarker()
                 val fileHasSpecialMarker = SPECIAL_FOLDER_REGEX.containsMatchIn(file.name)
@@ -194,6 +195,8 @@ class Teldrive(private val suffix: String) :
                     }
                     marker?.let {
                         append(it)
+                        append("E")
+                        append(episodeNumber.toEpisodeLabel())
                         append(" - ")
                     }
                     append(
@@ -203,7 +206,7 @@ class Teldrive(private val suffix: String) :
                     )
                 }
                 url = file.toLink().toJsonString()
-                episode_number = file.episodeNumber() ?: (index + 1).toFloat()
+                episode_number = episodeNumber
                 scanlator = buildString {
                     file.parentPath?.takeIf { it.isNotBlank() }?.let { append(it) }
                     file.size?.takeIf { it > 0 }?.let {
@@ -443,6 +446,9 @@ class Teldrive(private val suffix: String) :
             ?: return null
         return season to episode
     }
+
+    private fun Float.toEpisodeLabel(): String =
+        if (this % 1f == 0f) toInt().toString() else toString().trimEnd('0').trimEnd('.')
 
     private fun String.withoutTrailingMetadata(): String {
         var result = trim()
