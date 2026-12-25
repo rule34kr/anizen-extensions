@@ -480,7 +480,7 @@ class Teldrive(private val suffix: String) :
     private fun String.normalizedSubtitleStem(): String {
         var result = substringBeforeLast('.', this).trim()
         result = result.replace(
-            Regex("""(?i)[._ -]?(?:\\[(?:ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)\\]|\\((?:ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)\\)|(?:ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese))$"""),
+            Regex("""(?i)(?:[._ -]|\\[|\\()(?:ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)(?:\\]|\\))?$"""),
             "",
         ).trim()
         while (true) {
