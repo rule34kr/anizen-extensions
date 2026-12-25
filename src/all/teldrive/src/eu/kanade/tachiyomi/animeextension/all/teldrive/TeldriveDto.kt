@@ -41,4 +41,15 @@ class TeldriveLink(
     val parentId: String? = null,
     val parentPath: String? = null,
     val folderRole: String? = null,
-)
+) {
+    fun withFolderRole(role: String) = TeldriveLink(
+        id = id,
+        name = name,
+        kind = kind,
+        size = size,
+        encrypted = encrypted,
+        parentId = parentId,
+        parentPath = parentPath,
+        folderRole = role,
+    )
+}
