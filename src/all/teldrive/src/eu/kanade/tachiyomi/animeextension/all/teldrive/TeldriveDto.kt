@@ -3,13 +3,13 @@ package eu.kanade.tachiyomi.animeextension.all.teldrive
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class TeldriveFilesResponse(
+class TeldriveFilesResponse(
     val items: List<TeldriveFile> = emptyList(),
     val nextCursor: String? = null,
 )
 
 @Serializable
-data class TeldriveFile(
+class TeldriveFile(
     val id: String,
     val name: String,
     val kind: String,
@@ -17,6 +17,7 @@ data class TeldriveFile(
     val size: Long? = null,
     val encryption: Boolean = false,
     val status: String = "active",
+    val parentId: String? = null,
     val parentPath: String? = null,
 ) {
     fun toLink() = TeldriveLink(
@@ -25,16 +26,18 @@ data class TeldriveFile(
         kind = kind,
         size = size,
         encrypted = encryption,
+        parentId = parentId,
         parentPath = parentPath,
     )
 }
 
 @Serializable
-data class TeldriveLink(
+class TeldriveLink(
     val id: String,
     val name: String,
     val kind: String,
     val size: Long? = null,
     val encrypted: Boolean = false,
+    val parentId: String? = null,
     val parentPath: String? = null,
 )

@@ -1,17 +1,29 @@
 # Teldrive
 
-AniZen extension for browsing and streaming videos from a Teldrive server.
+Teldrive 서버의 폴더와 영상 파일을 AniZen에서 탐색하고 재생하는 확장앱입니다.
 
-## Configuration
+## 설정
 
-Open the extension settings and enter:
+각 인스턴스의 설정에서 다음 항목을 입력합니다.
 
-- **Teldrive API URL**: API base URL, normally `https://your-host/api`.
-- **API key**: the value sent in the `X-Api-Key` request header.
-- **Root folder ID** (optional): UUID of a folder to use as the extension root. Leave blank to browse the drive root.
+- **인스턴스 이름**: 앱의 소스 목록에 표시할 이름입니다. 비워 두면 인스턴스 번호가 사용됩니다.
+- **Teldrive API 주소**: 서버의 API 기본 주소입니다. `/api` 경로까지 입력합니다. 예: `https://example.com/api`
+- **API 키**: Teldrive API 키입니다. 모든 API 및 미디어 요청에 `X-Api-Key` 헤더로 전달됩니다.
+- **루트 폴더 이름**: 드라이브 최상위에서 탐색을 시작할 폴더 이름입니다. 비워 두면 드라이브 최상위를 사용합니다. UUID가 아닌 폴더 이름으로 지정하며 대소문자는 구분하지 않습니다.
 
-The extension lists folders and video files, searches file names, traverses folders recursively for episodes, and opens the Teldrive content endpoint directly. Playback requests include the API key header. HTTP Range requests are passed through to the player and Teldrive server.
+첫 번째 인스턴스의 **인스턴스 수** 설정에서 1~10개의 인스턴스를 생성할 수 있습니다. 개수를 변경한 뒤 확장앱을 다시 시작해야 적용됩니다. 인스턴스별 API 주소, API 키, 루트 폴더 및 표시 이름은 서로 독립적으로 저장됩니다.
 
-The API URL and API key must be configured before browsing. Encrypted-file playback has not been independently verified against a live Teldrive server.
+## 탐색 및 재생
 
-<!-- CI rebuild trigger: signing secrets configured. -->
+- 폴더와 지원되는 영상 파일을 목록에 표시합니다.
+- 검색은 선택한 루트 폴더 아래의 파일을 대상으로 수행합니다.
+- 폴더 안의 영상 파일을 에피소드로 표시하고 파일명에서 에피소드 번호를 추출합니다.
+- 영상과 같은 폴더에 있는 SRT, ASS, SSA, VTT 자막을 에피소드 번호로 연결합니다. 시즌 번호가 양쪽 파일명에 있으면 함께 비교하며, `ep1`과 `ep10`은 서로 일치하지 않습니다.
+- 자막 파일명에 언어 코드가 있으면 해당 코드를 사용합니다. 언어를 식별할 수 없는 자막은 한국어(`ko`)로 취급합니다. 언어 우선순위는 AniZen 플레이어 설정을 따릅니다.
+- Teldrive 콘텐츠 주소를 직접 재생하며 API 키를 인증 헤더로 전달합니다. HTTP Range 요청은 플레이어와 서버가 처리합니다.
+
+## NFO 메타데이터
+
+작품 폴더에 있는 `tvshow.nfo`, `movie.nfo`, `season.nfo` 또는 해당 폴더의 NFO 파일에서 제목, 줄거리, 장르, 제작사를 읽습니다. 에피소드 파일과 이름이 같은 NFO 파일에서는 에피소드 제목과 줄거리를 읽습니다.
+
+암호화된 파일 재생과 외부 자막의 인증 헤더 처리는 실제 서버 및 기기에서 별도 검증이 필요합니다.
