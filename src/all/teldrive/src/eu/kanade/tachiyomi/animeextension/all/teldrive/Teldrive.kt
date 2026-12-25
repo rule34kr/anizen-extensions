@@ -473,9 +473,9 @@ class Teldrive(private val suffix: String) :
         screen.addListPreference(
             key = FOLDER_STRUCTURE_PREF,
             default = FOLDER_STRUCTURE_FLAT,
-            title = "폴더 표시 구조",
-            summary = "이 인스턴스에서 Teldrive 폴더를 표시하는 방식을 선택합니다. 스트리머 구조에서는 스트리머 항목의 Recommendations에서 작품 폴더를 선택합니다.",
-            entries = listOf("기존 구조", "스트리머 → 작품"),
+            title = "폴더 구조",
+            summary = "이 인스턴스에서 Teldrive 폴더를 표시하는 방식을 선택합니다. 탐색기 구조에서는 스트리머 항목의 Recommendations에서 작품 폴더를 선택합니다.",
+            entries = listOf("Jellyfin 구조", "탐색기 구조"),
             entryValues = listOf(FOLDER_STRUCTURE_FLAT, FOLDER_STRUCTURE_STREAMER),
         )
     }
