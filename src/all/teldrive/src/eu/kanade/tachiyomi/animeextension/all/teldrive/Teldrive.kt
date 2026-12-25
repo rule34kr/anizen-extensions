@@ -73,6 +73,10 @@ class Teldrive(private val suffix: String) :
             return Headers.Builder().add("Accept", "*/*").add("X-Api-Key", apiKey).build()
         }
 
+    override fun headersBuilder(): Headers.Builder = super.headersBuilder().apply {
+        if (apiKey.isNotBlank()) set("X-Api-Key", apiKey)
+    }
+
     private fun checkConfiguration() {
         require(apiBaseUrl.isNotBlank()) { "확장앱 설정에서 Teldrive API 주소를 입력하세요." }
         require(apiKey.isNotBlank()) { "확장앱 설정에서 API 키를 입력하세요." }
@@ -212,6 +216,15 @@ class Teldrive(private val suffix: String) :
     }
 
     private suspend fun applyNfoMetadata(anime: SAnime, files: List<TeldriveFile>, folderId: String): SAnime {
+        val coverNames = listOf("poster.jpg", "folder.jpg", "cover.jpg", "default.jpg")
+        val coverFile = coverNames.firstNotNullOfOrNull { preferred ->
+            files.firstOrNull {
+                it.kind == "file" && it.name.equals(preferred, true) &&
+                    (it.parentId == folderId || it.parentId == null)
+            }
+        }
+        coverFile?.let { anime.thumbnail_url = contentUrl(it.toLink()) }
+
         val preferredNames = listOf("tvshow.nfo", "movie.nfo", "season.nfo")
         val nfoFile = preferredNames.firstNotNullOfOrNull { preferred ->
             files.firstOrNull { it.name.equals(preferred, true) && (it.parentId == folderId || it.parentId == null) }
@@ -247,16 +260,20 @@ class Teldrive(private val suffix: String) :
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val link = hoster.internalData.parseAs<TeldriveLink>()
-        val subtitleFiles = link.parentId?.let { parentId ->
+        val siblingFiles = link.parentId?.let { parentId ->
             requestFiles(scope = "folder", parentId = parentId).items
-                .filter { it.kind == "file" && it.isSubtitle() }
-                .filter { it.matchesEpisode(link.name) }
         }.orEmpty()
+        val subtitleFiles = siblingFiles
+            .filter { it.kind == "file" && it.isSubtitle() }
+            .filter { it.matchesEpisode(link.name) }
         val subtitleTracks = subtitleFiles.map { Track(contentUrl(it.toLink()), it.subtitleLanguage()) }
+        val episodeNfo = siblingFiles.firstOrNull {
+            it.kind == "file" && it.name.equals(link.name.substringBeforeLast('.', link.name) + ".nfo", true)
+        }?.let { readNfo(it)?.textOf("title") }
         return listOf(
             Video(
                 videoUrl = contentUrl(link),
-                videoTitle = link.name,
+                videoTitle = episodeNfo ?: link.name,
                 headers = streamHeaders,
                 subtitleTracks = subtitleTracks,
             ),
