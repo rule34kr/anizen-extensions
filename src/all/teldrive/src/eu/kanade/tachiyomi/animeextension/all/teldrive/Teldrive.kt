@@ -113,7 +113,7 @@ class Teldrive(private val suffix: String) :
             .filter { it.kind == "folder" || it.isVideo() }
             .map { file ->
                 SAnime.create().apply {
-                    title = file.name
+                    title = file.name.withoutTrailingMetadata()
                     url = file.toLink().toJsonString()
                 }
             }
@@ -185,20 +185,23 @@ class Teldrive(private val suffix: String) :
                 val fileHasSeasonMarker = SEASON_GROUP_REGEX.containsMatchIn(file.name)
                 val fileHasSpecialMarker = SPECIAL_FOLDER_REGEX.containsMatchIn(file.name)
                 name = buildString {
-                    if (!fileHasSeasonMarker) {
-                        val marker = if (fileHasSpecialMarker) "Season 0" else folderMarker
-                        if (marker != null) {
-                            append(marker)
-                            append(" - ")
-                        }
+                    val seasonNumber = SEASON_GROUP_REGEX.find(file.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?: folderMarker?.removePrefix("Season ")?.toIntOrNull()
+                    val isSpecial = fileHasSpecialMarker || folderMarker == "Season 0"
+                    val marker = when {
+                        isSpecial -> "S0"
+                        seasonNumber != null && seasonNumber > 0 -> "S$seasonNumber"
+                        else -> null
                     }
-                    append(file.name)
-                    episodeNfo?.textOf("title")
-                        ?.takeIf { it.isNotBlank() && !file.nameWithoutExtension().contains(it, ignoreCase = true) }
-                        ?.let {
-                            append(" — ")
-                            append(it)
-                        }
+                    marker?.let {
+                        append(it)
+                        append(" - ")
+                    }
+                    append(
+                        episodeNfo?.textOf("title")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: file.name
+                    )
                 }
                 url = file.toLink().toJsonString()
                 episode_number = file.episodeNumber() ?: (index + 1).toFloat()
@@ -261,7 +264,7 @@ class Teldrive(private val suffix: String) :
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val link = hoster.internalData.parseAs<TeldriveLink>()
         val siblingFiles = link.parentId?.let { parentId ->
-            requestFiles(scope = "folder", parentId = parentId).items
+            listFolderFiles(parentId)
         }.orEmpty()
         val subtitleFiles = siblingFiles
             .filter { it.kind == "file" && it.isSubtitle() }
@@ -297,6 +300,17 @@ class Teldrive(private val suffix: String) :
         var cursor: String? = null
         do {
             val response = requestFiles("recursive", parentId, cursor = cursor)
+            result += response.items
+            cursor = response.nextCursor
+        } while (cursor != null)
+        return result
+    }
+
+    private suspend fun listFolderFiles(parentId: String): List<TeldriveFile> {
+        val result = mutableListOf<TeldriveFile>()
+        var cursor: String? = null
+        do {
+            val response = requestFiles("folder", parentId, cursor = cursor)
             result += response.items
             cursor = response.nextCursor
         } while (cursor != null)
@@ -418,11 +432,26 @@ class Teldrive(private val suffix: String) :
     }
 
     private fun episodeNumberFrom(fileName: String): Pair<Int?, Float>? {
+        val seasonEpisode = SEASON_EPISODE_REGEX.find(fileName)
+        if (seasonEpisode != null) {
+            val season = seasonEpisode.groupValues[1].toIntOrNull()
+            val episode = seasonEpisode.groupValues[2].toFloatOrNull()
+            if (episode != null) return season to episode
+        }
         val season = SEASON_GROUP_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val episode = EPISODE_TOKEN_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
             ?: NUMBERED_FILE_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toFloatOrNull()
             ?: return null
         return season to episode
+    }
+
+    private fun String.withoutTrailingMetadata(): String {
+        var result = trim()
+        while (true) {
+            val cleaned = result.replace(TRAILING_METADATA_REGEX, "").trimEnd()
+            if (cleaned == result) return result
+            result = cleaned
+        }
     }
 
     private fun TeldriveFile.subtitleLanguage(): String {
@@ -463,9 +492,11 @@ class Teldrive(private val suffix: String) :
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
         private val SEASON_GROUP_REGEX = Regex("""(?i)(?:^|\b|\s|\[|_|/|\\)(?:s|season\s*)(\d+)(?:\s|e|x|\||-|\.|\b|\]|_|/|\\|$)""")
         private val SPECIAL_FOLDER_REGEX = Regex("""(?i)(?:^|[\s._/\\-])(specials?|ova|oav|omake|recap|summary)(?:$|[\s._/\\-])""")
-        private val EPISODE_TOKEN_REGEX = Regex("""(?i)\b(?:EP(?:ISODE)?|E)\.?[ ._-]*(\d+(?:\.\d+)?)(?!\d)""")
+        private val SEASON_EPISODE_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])S(\d{1,2})[ ._-]*E(\d+(?:\.\d+)?)(?!\d)""")
+        private val EPISODE_TOKEN_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])(?:EP(?:ISODE)?|E)\.?[ ._-]*(\d+(?:\.\d+)?)(?!\d)""")
         private val NUMBERED_FILE_REGEX = Regex("""^\s*(\d+(?:\.\d+)?)(?!\d)""")
-        private val LANGUAGE_REGEX = Regex("""(?i)(?:[._ -])(ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)(?:[._ -]|$)""")
+        private val LANGUAGE_REGEX = Regex("""(?i)(?:[._ -\[])(ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)(?:[._ -\]]|$)""")
+        private val TRAILING_METADATA_REGEX = Regex("""\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*$""")
     }
 }
 
