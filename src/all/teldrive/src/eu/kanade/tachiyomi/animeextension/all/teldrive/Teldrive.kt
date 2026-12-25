@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import keiyoushi.source.AniSource
+import keiyoushi.source.model.Related
 import keiyoushi.source.model.SAnimeSeasonUpdate
 import keiyoushi.source.model.SAnimeUpdate
 import keiyoushi.utils.LazyMutable
@@ -233,6 +234,29 @@ class Teldrive(private val suffix: String) :
             }
         }
         return SAnimeUpdate(updatedAnime, episodeList)
+    }
+
+    override val hasRelatedAnime: Boolean
+        get() = isStreamerStructure
+
+    override suspend fun fetchRelatedAnime(anime: SAnime): List<Related> {
+        if (!isStreamerStructure) return emptyList()
+
+        val link = anime.url.parseAs<TeldriveLink>()
+        if (link.kind != "folder" || link.folderRole != FOLDER_ROLE_STREAMER) return emptyList()
+
+        val animeFolders = listFolderFiles(link.id)
+            .filter { it.kind == "folder" && it.status == "active" }
+            .map { folder ->
+                val childFiles = listFolderFiles(folder.id)
+                val childAnime = SAnime.create().apply {
+                    title = folder.name
+                    url = folder.toLink().withFolderRole(FOLDER_ROLE_ANIME).toJsonString()
+                }
+                applyNfoMetadata(childAnime, childFiles, folder.id)
+            }
+
+        return if (animeFolders.isEmpty()) emptyList() else listOf(Related("작품", animeFolders))
     }
 
     override suspend fun fetchAnimeSeasonUpdate(
@@ -583,7 +607,7 @@ class Teldrive(private val suffix: String) :
         private val VIDEO_EXTENSIONS = setOf(
             "mkv", "mp4", "m4v", "webm", "avi", "mov", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg", "ogv",
         )
-        private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
+        private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "smi", "vtt")
         private val SEASON_GROUP_REGEX = Regex("""(?i)(?:^|\b|\s|\[|_|/|\\)(?:s|season\s*)(\d+)(?:\s|e|x|\||-|\.|\b|\]|_|/|\\|$)""")
         private val SPECIAL_FOLDER_REGEX = Regex("""(?i)(?:^|[\s._/\\-])(specials?|ova|oav|omake|recap|summary)(?:$|[\s._/\\-])""")
         private val SEASON_EPISODE_REGEX = Regex("""(?i)(?:^|[^A-Za-z0-9])S(\d{1,2})[ ._-]*E(\d{1,3}(?:\.\d{1,2})?)(?=$|[\s._()\[\]-]|v\d*(?=$|[\s._()\[\]-]))""")
