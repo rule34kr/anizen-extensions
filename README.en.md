@@ -1,20 +1,33 @@
 # Ani Extensions
 
-A community repository for extensions compatible with Komikku, Anikku, AniZen, Aniyomi, and related apps.
+Ani Extensions is a community repository for developing, maintaining, and distributing extensions for [AniZen](https://github.com/salmanbappi/AniZen).
 
-The project aims to develop, maintain, and distribute extensions for a variety of services and content sources in one place. It is not limited to a specific app or service.
+It brings together extensions that connect AniZen to various content sources and services. Source code and distribution files are maintained in this repository.
 
 [한국어](README.md)
 
-## Compatible apps
+## Compatible App
 
-- [Komikku](https://github.com/komikku-app/komikku)
-- [Anikku](https://github.com/aniyomiorg/aniyomi)
 - [AniZen](https://github.com/salmanbappi/AniZen)
-- [Aniyomi](https://github.com/aniyomiorg/aniyomi)
 
-Compatibility may vary depending on the extension, app version, and fork.
+## Available Extensions
+
+### Teldrive
+
+Browse and play media stored on a Teldrive server through AniZen.
+
+- Server connection using an API key
+- Multiple Teldrive instances with independent settings
+- Folder and file browsing
+- Library organization based on folder structure
+- Display of anime and episode information from NFO metadata
+- Folder cover artwork
+- Video playback with external subtitle support
+
+## Repository Structure
+
+Extension source code is maintained under the `src` directory. Extensions can be installed in AniZen through the repository's distribution index.
 
 ## Disclaimer
 
-This is an independent community project and is not officially affiliated with the apps listed above or any services accessed by its extensions.
+This is an independent community project and is not officially affiliated with AniZen or Teldrive.
