@@ -127,6 +127,10 @@ class Teldrive(private val suffix: String) :
                         FOLDER_ROLE_ANIME
                     }
                     url = file.toLink().withFolderRole(folderRole).toJsonString()
+                    if (file.kind == "folder") {
+                        val folderFiles = listFolderFiles(file.id)
+                        applyFolderCover(this, folderFiles, file.id)
+                    }
                 }
             }
         return AnimesPage(animeList, response.nextCursor != null)
@@ -287,8 +291,13 @@ class Teldrive(private val suffix: String) :
         return SAnimeSeasonUpdate(updatedAnime, seasonList)
     }
 
-    private suspend fun applyNfoMetadata(anime: SAnime, files: List<TeldriveFile>, folderId: String): SAnime {
-        val coverNames = listOf("poster.jpg", "folder.jpg", "cover.jpg", "default.jpg")
+    private fun applyFolderCover(anime: SAnime, files: List<TeldriveFile>, folderId: String) {
+        val coverNames = listOf(
+            "poster.jpg", "poster.jpeg", "poster.png", "poster.webp",
+            "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
+            "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
+            "default.jpg", "default.jpeg", "default.png", "default.webp",
+        )
         val coverFile = coverNames.firstNotNullOfOrNull { preferred ->
             files.firstOrNull {
                 it.kind == "file" && it.name.equals(preferred, true) &&
@@ -296,6 +305,10 @@ class Teldrive(private val suffix: String) :
             }
         }
         coverFile?.let { anime.thumbnail_url = contentUrl(it.toLink()) }
+    }
+
+    private suspend fun applyNfoMetadata(anime: SAnime, files: List<TeldriveFile>, folderId: String): SAnime {
+        applyFolderCover(anime, files, folderId)
 
         val preferredNames = listOf("tvshow.nfo", "movie.nfo", "season.nfo")
         val nfoFile = preferredNames.firstNotNullOfOrNull { preferred ->
