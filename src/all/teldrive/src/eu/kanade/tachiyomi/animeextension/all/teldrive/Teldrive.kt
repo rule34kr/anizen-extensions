@@ -194,12 +194,12 @@ class Teldrive(private val suffix: String) :
                     .thenBy { it.name.lowercase() },
             )
 
+        val nfoFilesByName = files.asSequence()
+            .filter { it.kind == "file" && it.name.endsWith(".nfo", true) }
+            .groupBy { it.name.lowercase() }
+
         val episodeList = videoFiles.mapIndexed { index, file ->
-            val episodeNfo = files.firstOrNull {
-                it.kind == "file" &&
-                    it.name.equals(file.nameWithoutExtension() + ".nfo", true) &&
-                    (it.parentId == file.parentId || it.parentId == null || file.parentId == null)
-            }?.let { readNfo(it) }
+            val episodeNfo = findEpisodeNfo(nfoFilesByName, file)?.let { readNfo(it) }
             val episodeNumber = file.episodeNumber() ?: (index + 1).toFloat()
             SEpisode.create().apply {
                 val folderMarker = file.seasonFolderMarker()
@@ -249,17 +249,7 @@ class Teldrive(private val suffix: String) :
         val link = anime.url.parseAs<TeldriveLink>()
         if (link.kind != "folder" || link.folderRole != FOLDER_ROLE_STREAMER) return emptyList()
 
-        val animeFolders = listFolderFiles(link.id)
-            .filter { it.kind == "folder" && it.status == "active" }
-            .map { folder ->
-                val childFiles = listFolderFiles(folder.id)
-                val childAnime = SAnime.create().apply {
-                    title = folder.name
-                    url = folder.toLink().withFolderRole(FOLDER_ROLE_ANIME).toJsonString()
-                }
-                applyNfoMetadata(childAnime, childFiles, folder.id)
-            }
-
+        val animeFolders = loadAnimeFolders(link.id)
         return if (animeFolders.isEmpty()) emptyList() else listOf(Related("작품", animeFolders))
     }
 
@@ -274,31 +264,35 @@ class Teldrive(private val suffix: String) :
             return SAnimeSeasonUpdate(anime, seasons)
         }
 
-        val files = if (fetchDetails) listFolderFiles(link.id) else emptyList()
+        val files = if (fetchDetails || fetchSeasons) listFolderFiles(link.id) else emptyList()
         val updatedAnime = if (fetchDetails) applyNfoMetadata(anime, files, link.id) else anime
         if (!fetchSeasons) return SAnimeSeasonUpdate(updatedAnime, seasons)
 
-        val seasonList = listFolderFiles(link.id)
-            .filter { it.kind == "folder" && it.status == "active" }
-            .map { folder ->
-                val childFiles = listFolderFiles(folder.id)
-                val childAnime = SAnime.create().apply {
-                    title = folder.name
-                    url = folder.toLink().withFolderRole(FOLDER_ROLE_ANIME).toJsonString()
-                }
-                applyNfoMetadata(childAnime, childFiles, folder.id)
-            }
+        val seasonList = loadAnimeFolders(link.id, files)
         return SAnimeSeasonUpdate(updatedAnime, seasonList)
     }
 
+    private suspend fun loadAnimeFolders(
+        parentId: String,
+        parentFiles: List<TeldriveFile>? = null,
+    ): List<SAnime> {
+        val folders = parentFiles ?: listFolderFiles(parentId)
+        return folders.asSequence()
+            .filter { it.kind == "folder" && it.status == "active" }
+            .map { folder ->
+                folder to SAnime.create().apply {
+                    title = folder.name
+                    url = folder.toLink().withFolderRole(FOLDER_ROLE_ANIME).toJsonString()
+                }
+            }
+            .toList()
+            .map { (folder, anime) ->
+                applyNfoMetadata(anime, listFolderFiles(folder.id), folder.id)
+            }
+    }
+
     private fun applyFolderCover(anime: SAnime, files: List<TeldriveFile>, folderId: String) {
-        val coverNames = listOf(
-            "poster.jpg", "poster.jpeg", "poster.png", "poster.webp",
-            "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
-            "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
-            "default.jpg", "default.jpeg", "default.png", "default.webp",
-        )
-        val coverFile = coverNames.firstNotNullOfOrNull { preferred ->
+        val coverFile = COVER_FILE_NAMES.firstNotNullOfOrNull { preferred ->
             files.firstOrNull {
                 it.kind == "file" && it.name.equals(preferred, true) &&
                     (it.parentId == folderId || it.parentId == null)
@@ -333,6 +327,26 @@ class Teldrive(private val suffix: String) :
         return anime
     }
 
+    private fun TeldriveLink.toFileMetadata() = TeldriveFile(
+        id = id,
+        name = name,
+        kind = kind,
+        size = size,
+        encryption = encrypted,
+        parentId = parentId,
+        parentPath = parentPath,
+    )
+
+    private fun findEpisodeNfo(
+        filesByName: Map<String, List<TeldriveFile>>,
+        video: TeldriveFile,
+    ): TeldriveFile? {
+        val expectedName = "${video.nameWithoutExtension()}.nfo"
+        return filesByName[expectedName.lowercase()]?.firstOrNull {
+            it.parentId == video.parentId || it.parentId == null || video.parentId == null
+        }
+    }
+
     private suspend fun readNfo(file: TeldriveFile): Document? = runCatching {
         client.get(contentUrl(file.toLink()).toHttpUrl(), streamHeaders).use { response ->
             Jsoup.parse(response.body.string(), "", Parser.xmlParser())
@@ -350,9 +364,10 @@ class Teldrive(private val suffix: String) :
             .filter { it.kind == "file" && it.isSubtitle() }
             .filter { it.matchesEpisode(link.name) }
         val subtitleTracks = subtitleFiles.map { Track(contentUrl(it.toLink()), it.subtitleLanguage()) }
-        val episodeNfo = siblingFiles.firstOrNull {
-            it.kind == "file" && it.name.equals(link.name.substringBeforeLast('.', link.name) + ".nfo", true)
-        }?.let { readNfo(it)?.textOf("title") }
+        val siblingNfoFiles = siblingFiles.asSequence()
+            .filter { it.kind == "file" && it.name.endsWith(".nfo", true) }
+            .groupBy { it.name.lowercase() }
+        val episodeNfo = findEpisodeNfo(siblingNfoFiles, link.toFileMetadata())?.let { readNfo(it)?.textOf("title") }
         return listOf(
             Video(
                 videoUrl = contentUrl(link),
@@ -362,17 +377,6 @@ class Teldrive(private val suffix: String) :
             ),
         )
     }
-
-    private fun TeldriveLink.withFolderRole(role: String): TeldriveLink = TeldriveLink(
-        id = id,
-        name = name,
-        kind = kind,
-        size = size,
-        encrypted = encrypted,
-        parentId = parentId,
-        parentPath = parentPath,
-        folderRole = role,
-    )
 
     private fun contentUrl(link: TeldriveLink): String {
         checkConfiguration()
@@ -617,6 +621,12 @@ class Teldrive(private val suffix: String) :
         private const val FOLDER_STRUCTURE_STREAMER = "streamer"
         private const val FOLDER_ROLE_STREAMER = "streamer"
         private const val FOLDER_ROLE_ANIME = "anime"
+        private val COVER_FILE_NAMES = listOf(
+            "poster.jpg", "poster.jpeg", "poster.png", "poster.webp",
+            "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
+            "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
+            "default.jpg", "default.jpeg", "default.png", "default.webp",
+        )
         private val VIDEO_EXTENSIONS = setOf(
             "mkv", "mp4", "m4v", "webm", "avi", "mov", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg", "ogv",
         )
