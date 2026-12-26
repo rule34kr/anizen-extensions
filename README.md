@@ -1,4 +1,4 @@
-# Ani Extensions
+# AniZen Extensions
 
 Ani Extensions는 [AniZen](https://github.com/salmanbappi/AniZen)에서 사용할 수 있는 확장앱을 개발·관리·배포하는 커뮤니티 저장소입니다.
 
