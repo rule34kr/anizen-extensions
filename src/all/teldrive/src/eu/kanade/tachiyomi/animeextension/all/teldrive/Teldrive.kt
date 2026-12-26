@@ -1,8 +1,11 @@
 package eu.kanade.tachiyomi.animeextension.all.teldrive
 
+import android.app.AlertDialog
 import android.content.SharedPreferences
+import android.widget.Toast
 import android.text.InputType
 import androidx.preference.EditTextPreference
+import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
@@ -31,6 +34,11 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.parser.Parser
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 class Teldrive(private val suffix: String) :
@@ -40,6 +48,7 @@ class Teldrive(private val suffix: String) :
 
     internal val preferences by getPreferencesLazy()
     private val pageTokens = ConcurrentHashMap<String, String>()
+    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val apiBaseUrl: String
         get() = preferences.apiBaseUrl.trim().trimEnd('/')
@@ -137,12 +146,13 @@ class Teldrive(private val suffix: String) :
     }
 
     private suspend fun resolveRootFolderId(): String? {
-        val folderName = preferences.rootFolderName.trim()
-        if (folderName.isBlank()) return null
-        val folders = requestFiles(scope = "folder", parentId = null).items
+        preferences.getString(ROOT_FOLDER_ID_PREF, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val legacyName = preferences.rootFolderName.trim()
+        if (legacyName.isBlank()) return null
+        val folders = listFolderFiles(null)
         return folders.firstOrNull {
-            it.kind == "folder" && it.name.equals(folderName, ignoreCase = true)
-        }?.id ?: throw Exception("드라이브 최상위에서 루트 폴더 '$folderName'을(를) 찾을 수 없습니다.")
+            it.kind == "folder" && it.name.equals(legacyName, ignoreCase = true)
+        }?.id ?: throw Exception("드라이브 최상위에서 루트 폴더 '$legacyName'을(를) 찾을 수 없습니다.")
     }
 
     override fun getAnimeUrl(anime: SAnime): String {
@@ -480,12 +490,14 @@ class Teldrive(private val suffix: String) :
                 it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
         }.also(screen::addPreference)
-        EditTextPreference(screen.context).apply {
-            key = ROOT_FOLDER_PREF
-            title = "루트 폴더 이름"
-            summary = "드라이브 최상위 폴더 중 입력한 이름과 일치하는 폴더부터 탐색합니다. 비워 두면 드라이브 최상위를 사용합니다. 폴더 이름은 대소문자를 구분하지 않습니다."
-            dialogTitle = "루트 폴더 이름"
-            setDefaultValue("")
+        Preference(screen.context).apply {
+            key = ROOT_FOLDER_PICKER_PREF
+            title = "루트 폴더"
+            summary = preferences.rootFolderName.ifBlank { "전체 폴더" }
+            setOnPreferenceClickListener {
+                showFolderPicker(screen.context, emptyList(), this)
+                true
+            }
         }.also(screen::addPreference)
         screen.addListPreference(
             key = FOLDER_STRUCTURE_PREF,
@@ -495,6 +507,57 @@ class Teldrive(private val suffix: String) :
             entries = listOf("Jellyfin 구조", "탐색기 구조"),
             entryValues = listOf(FOLDER_STRUCTURE_FLAT, FOLDER_STRUCTURE_STREAMER),
         )
+    }
+
+    private fun showFolderPicker(
+        context: android.content.Context,
+        folderStack: List<TeldriveFile>,
+        rootPreference: Preference,
+    ) {
+        if (apiBaseUrl.isBlank() || apiKey.isBlank()) {
+            Toast.makeText(context, "먼저 Teldrive API 주소와 API 키를 입력하세요.", Toast.LENGTH_LONG).show()
+            return
+        }
+        settingsScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    listFolderFiles(folderStack.lastOrNull()?.id)
+                        .filter { it.kind == "folder" && it.status == "active" }
+                }
+            }
+            result.onSuccess { folders ->
+                val labels = buildList {
+                    if (folderStack.isNotEmpty()) add(".. (상위 폴더)")
+                    addAll(folders.map { "폴더 · " + it.name })
+                }.toTypedArray()
+                val currentPath = folderStack.joinToString("/") { it.name }
+                AlertDialog.Builder(context)
+                    .setTitle("루트 폴더 선택 · " + currentPath.ifBlank { "드라이브 최상위" })
+                    .setItems(labels) { _, which ->
+                        val parentOffset = if (folderStack.isEmpty()) 0 else 1
+                        if (parentOffset == 1 && which == 0) {
+                            showFolderPicker(context, folderStack.dropLast(1), rootPreference)
+                        } else {
+                            val folder = folders[which - parentOffset]
+                            showFolderPicker(context, folderStack + folder, rootPreference)
+                        }
+                    }
+                    .setPositiveButton("현재 폴더 선택") { _, _ ->
+                        val selected = folderStack.lastOrNull()
+                        preferences.edit().apply {
+                            if (selected == null) remove(ROOT_FOLDER_ID_PREF)
+                            else putString(ROOT_FOLDER_ID_PREF, selected.id)
+                            putString(ROOT_FOLDER_PREF, selected?.name.orEmpty())
+                        }.apply()
+                        rootPreference.summary = selected?.name ?: "전체 폴더"
+                        Toast.makeText(context, "루트 폴더를 저장했습니다.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }.onFailure {
+                Toast.makeText(context, "폴더 목록을 불러오지 못했습니다: " + it.message, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun TeldriveFile.isVideo(): Boolean {
@@ -616,6 +679,8 @@ class Teldrive(private val suffix: String) :
         private const val API_URL_PREF = "teldrive_api_url"
         private const val API_KEY_PREF = "teldrive_api_key"
         private const val ROOT_FOLDER_PREF = "teldrive_root_folder_name"
+        private const val ROOT_FOLDER_ID_PREF = "teldrive_root_folder_id"
+        private const val ROOT_FOLDER_PICKER_PREF = "teldrive_root_folder_picker"
         private const val FOLDER_STRUCTURE_PREF = "teldrive_folder_structure"
         private const val FOLDER_STRUCTURE_FLAT = "flat"
         private const val FOLDER_STRUCTURE_STREAMER = "streamer"
