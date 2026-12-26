@@ -1,4 +1,4 @@
-# Ani Extensions
+# AniZen Extensions
 
 Ani Extensions is a community repository for developing, maintaining, and distributing extensions for [AniZen](https://github.com/salmanbappi/AniZen).
 
