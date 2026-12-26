@@ -35,7 +35,7 @@ Compatibility is not guaranteed across every app version or fork. An extension m
 
 | Extension | Description |
 | --- | --- |
-| **Teldrive** | Browse folders and stream video files from a Teldrive server. Supports multiple server profiles, folder-based library layouts, NFO metadata, cover images, and external subtitle files. |
+| **Teldrive** | Browse folders and stream video files from a Teldrive server. Supports multiple server profiles, folder layouts, NFO metadata, JPG/JPEG/PNG/WebP folder covers, and external subtitle files. |
 
 More extensions may be added over time. The list above reflects the extensions currently maintained in this repository.
 
@@ -48,7 +48,9 @@ Teldrive is configured independently for each extension instance.
 - **Root folder name:** Optional folder name at the drive root from which browsing should start.
 - **Folder structure:** Choose between the Jellyfin-style layout and the Explorer-style streamer-to-title layout.
 
-The extension can read NFO metadata, use folder cover images, list video files as episodes, and load supported subtitle files stored alongside videos. Actual playback and subtitle behavior depend on the server, reader app, and player implementation.
+Folder covers are looked up when the folder list is loaded, so supported images can appear without first opening each folder. Supported cover formats are JPG, JPEG, PNG, and WebP, using the conventional names `poster`, `folder`, `cover`, or `default` with the corresponding extension.
+
+The extension can read NFO metadata, list video files as episodes, and load supported subtitle files stored alongside videos. Actual image decoding, playback, and subtitle behavior also depend on the reader app, server responses, and player implementation.
 
 ## Repository layout
 
