@@ -1,80 +1,80 @@
 # Ani Extensions
 
-A community-maintained collection of extensions for compatible anime and manga reader apps, including **Komikku, Anikku, AniZen, Aniyomi**, and other compatible forks.
+**Komikku, Anikku, AniZen, Aniyomi** 및 호환되는 애니메이션·만화 리더 앱에서 사용할 수 있는 확장앱을 모아 관리하는 커뮤니티 저장소입니다.
 
-This repository brings extensions for multiple services and sources together in one place. It is **not dedicated to a single extension or app**.
+특정 앱이나 하나의 확장앱만을 위한 저장소가 아니며, 여러 서비스와 콘텐츠 소스를 위한 확장앱을 한곳에서 제공합니다.
 
-[한국어 README](README.ko.md)
+[English README](README.en.md)
 
-## Install
+## 설치
 
-1. Install a compatible reader app.
-2. Open the app's extension repository settings.
-3. Add this repository URL:
+1. 호환되는 리더 앱을 설치합니다.
+2. 앱의 확장 저장소 설정을 엽니다.
+3. 아래 저장소 주소를 추가합니다.
 
    ```text
    https://raw.githubusercontent.com/rule34kr/anizen-extensions/repo/index.min.json
    ```
 
-4. Refresh the extension list, then install the extension you want.
+4. 확장 목록을 새로고침한 다음 원하는 확장앱을 설치합니다.
 
-The exact menu names may differ between apps. The app must support the extension format and API used by the relevant extension.
+메뉴 이름과 위치는 앱마다 다를 수 있습니다. 각 앱이 해당 확장앱에서 사용하는 확장 형식과 API를 지원해야 합니다.
 
-## Supported apps
+## 지원 대상 앱
 
-The repository is intended for compatible versions of:
+다음 앱의 호환 버전을 대상으로 합니다.
 
 - [Komikku](https://github.com/komikku-app/komikku)
 - [Anikku](https://github.com/aniyomiorg/aniyomi)
 - [AniZen](https://github.com/salmanbappi/AniZen)
 - [Aniyomi](https://github.com/aniyomiorg/aniyomi)
 
-Compatibility is not guaranteed across every app version or fork. An extension may work in one app and require changes in another.
+모든 앱 버전과 포크에서의 호환성을 보장하지는 않습니다. 특정 앱에서 작동하는 확장앱도 다른 앱에서는 수정이 필요할 수 있습니다.
 
-## Available extensions
+## 제공 확장앱
 
-| Extension | Description |
+| 확장앱 | 설명 |
 | --- | --- |
-| **Teldrive** | Browse folders and stream video files from a Teldrive server. Supports multiple server profiles, folder layouts, NFO metadata, JPG/JPEG/PNG/WebP folder covers, and external subtitle files. |
+| **Teldrive** | Teldrive 서버의 폴더를 탐색하고 동영상 파일을 스트리밍합니다. 여러 서버 인스턴스, 폴더 구조, NFO 메타데이터, JPG/JPEG/PNG/WebP 폴더 커버 이미지 및 외부 자막 파일을 지원합니다. |
 
-More extensions may be added over time. The list above reflects the extensions currently maintained in this repository.
+새로운 확장앱이 추가될 수 있습니다. 위 목록은 현재 이 저장소에서 관리하는 확장앱을 나타냅니다.
 
 ## Teldrive
 
-Teldrive is configured independently for each extension instance.
+Teldrive 확장앱은 각 인스턴스별로 독립 설정할 수 있습니다.
 
-- **API URL:** Teldrive API base URL, including the `/api` path.
-- **API key:** The key sent in the `X-Api-Key` request header.
-- **Root folder name:** Optional folder name at the drive root from which browsing should start.
-- **Folder structure:** Choose between the Jellyfin-style layout and the Explorer-style streamer-to-title layout.
+- **API 주소:** `/api` 경로를 포함한 Teldrive API 기본 주소
+- **API 키:** 요청의 `X-Api-Key` 헤더에 전달할 키
+- **루트 폴더 이름:** 탐색을 시작할 드라이브 최상위 폴더 이름. 선택 사항
+- **폴더 구조:** Jellyfin 구조 또는 스트리머에서 작품 폴더로 이동하는 탐색기 구조 선택
 
-Folder covers are looked up when the folder list is loaded, so supported images can appear without first opening each folder. Supported cover formats are JPG, JPEG, PNG, and WebP, using the conventional names `poster`, `folder`, `cover`, or `default` with the corresponding extension.
+폴더 목록을 불러올 때 커버 이미지도 함께 조회하므로, 각 폴더를 먼저 열지 않아도 커버가 표시될 수 있습니다. 지원 이미지 형식은 JPG, JPEG, PNG, WebP이며, `poster`, `folder`, `cover`, `default` 이름과 해당 확장자를 사용합니다.
 
-The extension can read NFO metadata, list video files as episodes, and load supported subtitle files stored alongside videos. Actual image decoding, playback, and subtitle behavior also depend on the reader app, server responses, and player implementation.
+NFO 메타데이터, 동영상 파일의 에피소드 목록, 영상과 같은 폴더에 저장된 지원 자막 파일을 사용할 수 있습니다. 실제 이미지 디코딩, 재생 및 자막 동작은 리더 앱, 서버 응답, 플레이어 구현에 따라서도 달라질 수 있습니다.
 
-## Repository layout
+## 저장소 구성
 
-- `src/` — extension source modules.
-- `repo` branch — generated extension APKs and repository index used by compatible reader apps.
-- `.github/workflows/` — build and publication workflows.
+- `src/` — 확장앱 소스 모듈
+- `repo` 브랜치 — 호환 앱에서 사용하는 빌드 APK 및 확장 저장소 인덱스
+- `.github/workflows/` — 빌드 및 배포 워크플로
 
-The current automated build workflow is configured for the Teldrive module. Adding a source module does not by itself mean that it is already included in the published catalog.
+현재 자동 빌드 워크플로는 Teldrive 모듈을 대상으로 설정되어 있습니다. 새 소스 모듈을 추가하는 것만으로 배포 카탈로그에 자동 포함되는 것은 아닙니다.
 
-## Development
+## 개발 및 기여
 
-Contributions and issue reports are welcome.
+기능 제안, 버그 제보 및 기여를 환영합니다.
 
-When reporting a problem, include:
+문제를 제보할 때 다음 정보를 함께 제공해 주세요.
 
-- The reader app and version.
-- The extension name and version.
-- The steps needed to reproduce the issue.
-- Relevant logs or screenshots, with API keys and other credentials removed.
+- 사용 중인 리더 앱과 버전
+- 확장앱 이름과 버전
+- 문제 재현 방법
+- 관련 로그 또는 스크린샷(단, API 키와 인증 정보는 반드시 제거)
 
-For changes to an extension, keep app compatibility in mind and document any service-specific setup requirements.
+확장앱을 수정할 때는 앱 간 호환성을 고려하고 서비스별 설정이 필요한 경우 문서화해 주세요.
 
-## Disclaimer
+## 안내
 
-This is an independent community project. It is not affiliated with, endorsed by, or an official distribution channel of Komikku, Anikku, AniZen, Aniyomi, or the services accessed by its extensions.
+이 저장소는 독립적인 커뮤니티 프로젝트이며 Komikku, Anikku, AniZen, Aniyomi 또는 확장앱이 접근하는 서비스와 제휴·후원·공식적인 관계가 없습니다.
 
-Extensions may access third-party services. You are responsible for complying with the terms and policies that apply to those services.
+확장앱은 제3자 서비스를 이용할 수 있습니다. 해당 서비스의 이용약관과 정책을 준수할 책임은 사용자에게 있습니다.
