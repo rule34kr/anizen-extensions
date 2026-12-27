@@ -15,7 +15,11 @@ internal class TeldriveApi(
     suspend fun listAllFiles(parentId: String): List<TeldriveFile> {
         val result = mutableListOf<TeldriveFile>()
         var cursor: String? = null
+        val seenCursors = mutableSetOf<String>()
         do {
+            if (cursor != null && !seenCursors.add(cursor)) {
+                throw Exception("Teldrive API가 반복되는 페이지 커서를 반환했습니다.")
+            }
             val response = requestFiles("recursive", parentId, cursor = cursor)
             result += response.items
             cursor = response.nextCursor
@@ -26,7 +30,11 @@ internal class TeldriveApi(
     suspend fun listFolderFiles(parentId: String?): List<TeldriveFile> {
         val result = mutableListOf<TeldriveFile>()
         var cursor: String? = null
+        val seenCursors = mutableSetOf<String>()
         do {
+            if (cursor != null && !seenCursors.add(cursor)) {
+                throw Exception("Teldrive API가 반복되는 페이지 커서를 반환했습니다.")
+            }
             val response = requestFiles("folder", parentId, cursor = cursor)
             result += response.items
             cursor = response.nextCursor

@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class TeldriveSettings(private val source: Teldrive) {
-fun setupPreferenceScreen(screen: PreferenceScreen) {
+    fun setupPreferenceScreen(screen: PreferenceScreen) {
         if (source.suffix == "1") {
             screen.addListPreference(
                 key = Teldrive.EXTRA_SOURCES_COUNT_KEY,
