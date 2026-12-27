@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.animeextension.all.teldrive
 
 import android.content.SharedPreferences
 import androidx.preference.PreferenceScreen
-import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.UnmeteredSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
@@ -18,7 +17,6 @@ import keiyoushi.source.model.SAnimeSeasonUpdate
 import keiyoushi.source.model.SAnimeUpdate
 import keiyoushi.utils.LazyMutable
 import keiyoushi.utils.formatBytes
-import keiyoushi.utils.get
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.toJsonString
@@ -64,7 +62,10 @@ class Teldrive(internal val suffix: String) :
     override val id: Long by lazy {
         val key = "teldrive ($suffix)/all/$versionId"
         val bytes = MessageDigest.getInstance("MD5").digest(key.toByteArray())
-        (0..7).map { bytes[it].toLong() and 0xff shl 8 * (7 - it) }.reduce(Long::or) and Long.MAX_VALUE
+        val value = bytes.take(8).fold(0L) { hash, byte ->
+            (hash shl 8) or (byte.toLong() and 0xffL)
+        }
+        value and Long.MAX_VALUE
     }
 
     private val apiHeaders: Headers
@@ -116,7 +117,7 @@ class Teldrive(internal val suffix: String) :
         response.nextCursor?.let { pageTokens[listingKey] = it } ?: pageTokens.remove(listingKey)
         val animeList = response.items
             .filter { it.status == "active" }
-            .filter { it.kind == "folder" || episodeParser.run { episodeParser.run { it.isVideo() } } }
+            .filter { it.kind == "folder" || episodeParser.run { it.isVideo() } }
             .map { file ->
                 SAnime.create().apply {
                     title = file.name
@@ -163,8 +164,8 @@ class Teldrive(internal val suffix: String) :
         if (!fetchDetails && !fetchEpisodes) return SAnimeUpdate(anime, episodes)
 
         val link = anime.url.parseAs<TeldriveLink>()
-        val files = if (link.kind == "file") {
-            listOf(
+        val files = when {
+            link.kind == "file" -> listOf(
                 TeldriveFile(
                     id = link.id,
                     name = link.name,
@@ -175,10 +176,9 @@ class Teldrive(internal val suffix: String) :
                     parentPath = link.parentPath,
                 ),
             )
-        } else if (link.folderRole == FOLDER_ROLE_STREAMER) {
-            listFolderFiles(link.id)
-        } else {
-            listAllFiles(link.id)
+            link.folderRole == FOLDER_ROLE_STREAMER -> listFolderFiles(link.id)
+            fetchEpisodes -> listAllFiles(link.id)
+            else -> listFolderFiles(link.id)
         }
         val updatedAnime = if (fetchDetails && link.kind == "folder") {
             metadataReader.applyNfoMetadata(anime, files, link.id)
@@ -283,15 +283,14 @@ class Teldrive(internal val suffix: String) :
         val folders = parentFiles ?: listFolderFiles(parentId)
         return folders.asSequence()
             .filter { it.kind == "folder" && it.status == "active" }
+            .toList()
             .map { folder ->
-                folder to SAnime.create().apply {
+                val anime = SAnime.create().apply {
                     title = folder.name
                     url = folder.toLink().withFolderRole(FOLDER_ROLE_ANIME).toJsonString()
                 }
-            }
-            .toList()
-            .map { (folder, anime) ->
-                metadataReader.applyNfoMetadata(anime, listFolderFiles(folder.id), folder.id)
+                val folderFiles = listFolderFiles(folder.id)
+                metadataReader.applyNfoMetadata(anime, folderFiles, folder.id)
             }
     }
 
@@ -307,8 +306,11 @@ class Teldrive(internal val suffix: String) :
 
     private suspend fun readNfo(file: TeldriveFile): Document? = try {
         client.get(contentUrl(file.toLink()).toHttpUrl(), streamHeaders).use { response ->
-            if (!response.isSuccessful) return null
-            Jsoup.parse(response.body.string(), "", Parser.xmlParser())
+            if (response.isSuccessful) {
+                Jsoup.parse(response.body.string(), "", Parser.xmlParser())
+            } else {
+                null
+            }
         }
     } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
@@ -316,7 +318,8 @@ class Teldrive(internal val suffix: String) :
         null
     }
 
-    override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> = listOf(Hoster(hosterName = "Teldrive", internalData = episode.url))
+    override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> =
+        listOf(Hoster(hosterName = "Teldrive", internalData = episode.url))
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val link = hoster.internalData.parseAs<TeldriveLink>()
@@ -364,8 +367,12 @@ class Teldrive(internal val suffix: String) :
 
     private suspend fun listAllFiles(parentId: String): List<TeldriveFile> = api.listAllFiles(parentId)
     internal suspend fun listFolderFiles(parentId: String?): List<TeldriveFile> = api.listFolderFiles(parentId)
-    private suspend fun requestFiles(scope: String, parentId: String?, search: String? = null, cursor: String? = null): TeldriveFilesResponse =
-        api.requestFiles(scope, parentId, search, cursor)
+    private suspend fun requestFiles(
+        scope: String,
+        parentId: String?,
+        search: String? = null,
+        cursor: String? = null,
+    ): TeldriveFilesResponse = api.requestFiles(scope, parentId, search, cursor)
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) = TeldriveSettings(this).setupPreferenceScreen(screen)
 
