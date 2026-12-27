@@ -7,7 +7,7 @@ plugins {
 yuzono {
     name = "Teldrive"
     className = "TeldriveFactory"
-    versionCode = 13
+    versionCode = 14
     contentWarning = ContentWarning.SAFE
     libVersion = "16"
 

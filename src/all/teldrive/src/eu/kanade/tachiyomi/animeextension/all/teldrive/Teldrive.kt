@@ -41,19 +41,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
-class Teldrive(private val suffix: String) :
+class Teldrive(internal val suffix: String) :
     AniSource(),
     ConfigurableAnimeSource,
     UnmeteredSource {
 
     internal val preferences by getPreferencesLazy()
     private val pageTokens = ConcurrentHashMap<String, String>()
-    private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    internal val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    private val apiBaseUrl: String
+    internal val apiBaseUrl: String
         get() = preferences.apiBaseUrl.trim().trimEnd('/')
 
-    private val apiKey: String
+    internal val apiKey: String
         get() = preferences.apiKey.trim()
 
     private val displayName: String
@@ -91,7 +91,7 @@ class Teldrive(private val suffix: String) :
         if (apiKey.isNotBlank()) set("X-Api-Key", apiKey)
     }
 
-    private fun checkConfiguration() {
+    internal fun checkConfiguration() {
         require(apiBaseUrl.isNotBlank()) { "확장앱 설정에서 Teldrive API 주소를 입력하세요." }
         require(apiKey.isNotBlank()) { "확장앱 설정에서 API 키를 입력하세요." }
     }
@@ -138,7 +138,7 @@ class Teldrive(private val suffix: String) :
                     url = file.toLink().withFolderRole(folderRole).toJsonString()
                     if (file.kind == "folder") {
                         val folderFiles = listFolderFiles(file.id)
-                        applyFolderCover(this, folderFiles, file.id)
+                        metadataReader.applyFolderCover(this, folderFiles, file.id)
                     }
                 }
             }
@@ -150,9 +150,11 @@ class Teldrive(private val suffix: String) :
         val legacyName = preferences.rootFolderName.trim()
         if (legacyName.isBlank()) return null
         val folders = listFolderFiles(null)
-        return folders.firstOrNull {
+        val resolved = folders.firstOrNull {
             it.kind == "folder" && it.name.equals(legacyName, ignoreCase = true)
-        }?.id ?: throw Exception("드라이브 최상위에서 루트 폴더 '$legacyName'을(를) 찾을 수 없습니다.")
+        } ?: throw Exception("드라이브 최상위에서 루트 폴더 '$legacyName'을(를) 찾을 수 없습니다.")
+        preferences.edit().putString(ROOT_FOLDER_ID_PREF, resolved.id).apply()
+        return resolved.id
     }
 
     override fun getAnimeUrl(anime: SAnime): String {
@@ -187,7 +189,7 @@ class Teldrive(private val suffix: String) :
             listAllFiles(link.id)
         }
         val updatedAnime = if (fetchDetails && link.kind == "folder") {
-            applyNfoMetadata(anime, files, link.id)
+            metadataReader.applyNfoMetadata(anime, files, link.id)
         } else {
             anime
         }
@@ -209,7 +211,7 @@ class Teldrive(private val suffix: String) :
             .groupBy { it.name.lowercase() }
 
         val episodeList = videoFiles.mapIndexed { index, file ->
-            val episodeNfo = findEpisodeNfo(nfoFilesByName, file)?.let { readNfo(it) }
+            val episodeNfo = metadataReader.readEpisodeMetadata(metadataReader.findEpisodeNfo(nfoFilesByName, file))
             val episodeNumber = file.episodeNumber() ?: (index + 1).toFloat()
             SEpisode.create().apply {
                 val folderMarker = file.seasonFolderMarker()
@@ -230,7 +232,7 @@ class Teldrive(private val suffix: String) :
                         append(" - ")
                     }
                     append(
-                        episodeNfo?.textOf("title")
+                        episodeNfo?.title
                             ?.takeIf { it.isNotBlank() }
                             ?: file.name
                     )
@@ -244,7 +246,7 @@ class Teldrive(private val suffix: String) :
                         append(it.formatBytes())
                     }
                 }.takeIf { it.isNotBlank() }
-                summary = episodeNfo?.textOf("plot")
+                summary = episodeNfo?.plot
             }
         }
         return SAnimeUpdate(updatedAnime, episodeList)
@@ -297,44 +299,8 @@ class Teldrive(private val suffix: String) :
             }
             .toList()
             .map { (folder, anime) ->
-                applyNfoMetadata(anime, listFolderFiles(folder.id), folder.id)
+                metadataReader.applyNfoMetadata(anime, listFolderFiles(folder.id), folder.id)
             }
-    }
-
-    private fun applyFolderCover(anime: SAnime, files: List<TeldriveFile>, folderId: String) {
-        val coverFile = COVER_FILE_NAMES.firstNotNullOfOrNull { preferred ->
-            files.firstOrNull {
-                it.kind == "file" && it.name.equals(preferred, true) &&
-                    (it.parentId == folderId || it.parentId == null)
-            }
-        }
-        coverFile?.let { anime.thumbnail_url = contentUrl(it.toLink()) }
-    }
-
-    private suspend fun applyNfoMetadata(anime: SAnime, files: List<TeldriveFile>, folderId: String): SAnime {
-        applyFolderCover(anime, files, folderId)
-
-        val preferredNames = listOf("tvshow.nfo", "movie.nfo", "season.nfo")
-        val nfoFile = preferredNames.firstNotNullOfOrNull { preferred ->
-            files.firstOrNull { it.name.equals(preferred, true) && (it.parentId == folderId || it.parentId == null) }
-        } ?: files.firstOrNull {
-            it.name.endsWith(".nfo", true) && (it.parentId == folderId || it.parentId == null)
-        } ?: return anime
-        val document = readNfo(nfoFile) ?: return anime
-        document.textOf("title")?.let { anime.title = it }
-        document.textOf("plot")?.let { anime.description = it }
-        document.select("genre").map { it.text().trim() }.filter { it.isNotBlank() }
-            .takeIf { it.isNotEmpty() }?.let { anime.genre = it.distinct().joinToString() }
-        document.select("studio").map { it.text().trim() }.filter { it.isNotBlank() }
-            .takeIf { it.isNotEmpty() }?.let { anime.author = it.distinct().joinToString() }
-        document.textOf("status")?.let {
-            anime.status = when (it.lowercase()) {
-                "ended", "completed" -> SAnime.COMPLETED
-                "continuing", "ongoing" -> SAnime.ONGOING
-                else -> anime.status
-            }
-        }
-        return anime
     }
 
     private fun TeldriveLink.toFileMetadata() = TeldriveFile(
@@ -347,23 +313,16 @@ class Teldrive(private val suffix: String) :
         parentPath = parentPath,
     )
 
-    private fun findEpisodeNfo(
-        filesByName: Map<String, List<TeldriveFile>>,
-        video: TeldriveFile,
-    ): TeldriveFile? {
-        val expectedName = "${video.nameWithoutExtension()}.nfo"
-        return filesByName[expectedName.lowercase()]?.firstOrNull {
-            it.parentId == video.parentId || it.parentId == null || video.parentId == null
-        }
-    }
-
-    private suspend fun readNfo(file: TeldriveFile): Document? = runCatching {
+    private suspend fun readNfo(file: TeldriveFile): Document? = try {
         client.get(contentUrl(file.toLink()).toHttpUrl(), streamHeaders).use { response ->
+            if (!response.isSuccessful) return null
             Jsoup.parse(response.body.string(), "", Parser.xmlParser())
         }
-    }.getOrNull()
-
-    private fun Document.textOf(tag: String): String? = selectFirst(tag)?.text()?.trim()?.takeIf { it.isNotBlank() }
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> = listOf(Hoster(hosterName = "Teldrive", internalData = episode.url))
 
@@ -377,7 +336,7 @@ class Teldrive(private val suffix: String) :
         val siblingNfoFiles = siblingFiles.asSequence()
             .filter { it.kind == "file" && it.name.endsWith(".nfo", true) }
             .groupBy { it.name.lowercase() }
-        val episodeNfo = findEpisodeNfo(siblingNfoFiles, link.toFileMetadata())?.let { readNfo(it)?.textOf("title") }
+        val episodeNfo = metadataReader.readEpisodeMetadata(metadataReader.findEpisodeNfo(siblingNfoFiles, link.toFileMetadata()))?.title
         return listOf(
             Video(
                 videoUrl = contentUrl(link),
@@ -400,165 +359,23 @@ class Teldrive(private val suffix: String) :
             .toString()
     }
 
-    private suspend fun listAllFiles(parentId: String): List<TeldriveFile> {
-        val result = mutableListOf<TeldriveFile>()
-        var cursor: String? = null
-        do {
-            val response = requestFiles("recursive", parentId, cursor = cursor)
-            result += response.items
-            cursor = response.nextCursor
-        } while (cursor != null)
-        return result
-    }
+    private val metadataReader by lazy { TeldriveMetadataReader(::readNfo, ::contentUrl) }
 
-    private suspend fun listFolderFiles(parentId: String?): List<TeldriveFile> {
-        val result = mutableListOf<TeldriveFile>()
-        var cursor: String? = null
-        do {
-            val response = requestFiles("folder", parentId, cursor = cursor)
-            result += response.items
-            cursor = response.nextCursor
-        } while (cursor != null)
-        return result
-    }
-
-    private suspend fun requestFiles(
-        scope: String,
-        parentId: String?,
-        search: String? = null,
-        cursor: String? = null,
-    ): TeldriveFilesResponse {
-        checkConfiguration()
-        val url = apiBaseUrl.toHttpUrl().newBuilder()
-            .addPathSegment("v1")
-            .addPathSegment("files")
-            .addQueryParameter("scope", scope)
-            .addQueryParameter("status", "active")
-            .addQueryParameter("sort", "name")
-            .addQueryParameter("order", "asc")
-            .addQueryParameter("limit", "2000")
-            .apply {
-                parentId?.let { addQueryParameter("parentId", it) }
-                search?.let { addQueryParameter("search", it) }
-                cursor?.let { addQueryParameter("cursor", it) }
-            }
-            .build()
-        val response = client.get(url, apiHeaders)
-        if (!response.isSuccessful) {
-            val message = runCatching { response.body.string() }.getOrDefault("")
-            val code = response.code
-            response.close()
-            throw Exception("Teldrive API 오류 ($code): ${message.ifBlank { "요청에 실패했습니다." }}")
-        }
-        return response.parseAs<TeldriveFilesResponse>()
-    }
-
-    override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        if (suffix == "1") {
-            screen.addListPreference(
-                key = EXTRA_SOURCES_COUNT_KEY,
-                default = EXTRA_SOURCES_COUNT_DEFAULT,
-                title = "인스턴스 수",
-                summary = "생성할 Teldrive 인스턴스 수입니다. 1~10개까지 설정할 수 있으며 변경 후 확장앱을 다시 시작해야 적용됩니다.",
-                entries = (1..10).map { it.toString() },
-                entryValues = (1..10).map { it.toString() },
-                restartRequired = true,
-            )
-        }
-        EditTextPreference(screen.context).apply {
-            key = DISPLAY_NAME_PREF
-            title = "인스턴스 이름"
-            summary = "소스 목록에 표시할 이름입니다. 비워 두면 기본 인스턴스 번호를 사용합니다."
-            dialogTitle = "인스턴스 이름"
-            setDefaultValue(suffix)
-        }.also(screen::addPreference)
-        EditTextPreference(screen.context).apply {
-            key = API_URL_PREF
-            title = "Teldrive API 주소"
-            summary = "Teldrive API 기본 주소입니다. /api 경로까지 입력하세요. 예: https://example.com/api"
-            dialogTitle = "Teldrive API 주소"
-            setDefaultValue("")
-            setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
-        }.also(screen::addPreference)
-        EditTextPreference(screen.context).apply {
-            key = API_KEY_PREF
-            title = "API 키"
-            summary = "Teldrive에서 발급한 API 키입니다. 요청 시 X-Api-Key 인증 헤더로 전송됩니다."
-            dialogTitle = "API 키"
-            setDefaultValue("")
-            setOnBindEditTextListener {
-                it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-        }.also(screen::addPreference)
-        Preference(screen.context).apply {
-            key = ROOT_FOLDER_PICKER_PREF
-            title = "루트 폴더"
-            summary = preferences.rootFolderName.ifBlank { "전체 폴더" }
-            setOnPreferenceClickListener {
-                showFolderPicker(screen.context, emptyList(), this)
-                true
-            }
-        }.also(screen::addPreference)
-        screen.addListPreference(
-            key = FOLDER_STRUCTURE_PREF,
-            default = FOLDER_STRUCTURE_FLAT,
-            title = "폴더 구조",
-            summary = "이 인스턴스에서 Teldrive 폴더를 표시하는 방식을 선택합니다. 탐색기 구조에서는 스트리머 항목의 Recommendations에서 작품 폴더를 선택합니다.",
-            entries = listOf("Jellyfin 구조", "탐색기 구조"),
-            entryValues = listOf(FOLDER_STRUCTURE_FLAT, FOLDER_STRUCTURE_STREAMER),
+    private val api by lazy {
+        TeldriveApi(
+            baseUrl = { apiBaseUrl },
+            headers = { apiHeaders },
+            checkConfiguration = ::checkConfiguration,
+            request = { url, headers -> client.get(url, headers) },
         )
     }
 
-    private fun showFolderPicker(
-        context: android.content.Context,
-        folderStack: List<TeldriveFile>,
-        rootPreference: Preference,
-    ) {
-        if (apiBaseUrl.isBlank() || apiKey.isBlank()) {
-            Toast.makeText(context, "먼저 Teldrive API 주소와 API 키를 입력하세요.", Toast.LENGTH_LONG).show()
-            return
-        }
-        settingsScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    listFolderFiles(folderStack.lastOrNull()?.id)
-                        .filter { it.kind == "folder" && it.status == "active" }
-                }
-            }
-            result.onSuccess { folders ->
-                val labels = buildList {
-                    if (folderStack.isNotEmpty()) add(".. (상위 폴더)")
-                    addAll(folders.map { "폴더 · " + it.name })
-                }.toTypedArray()
-                val currentPath = folderStack.joinToString("/") { it.name }
-                AlertDialog.Builder(context)
-                    .setTitle("루트 폴더 선택 · " + currentPath.ifBlank { "드라이브 최상위" })
-                    .setItems(labels) { _, which ->
-                        val parentOffset = if (folderStack.isEmpty()) 0 else 1
-                        if (parentOffset == 1 && which == 0) {
-                            showFolderPicker(context, folderStack.dropLast(1), rootPreference)
-                        } else {
-                            val folder = folders[which - parentOffset]
-                            showFolderPicker(context, folderStack + folder, rootPreference)
-                        }
-                    }
-                    .setPositiveButton("현재 폴더 선택") { _, _ ->
-                        val selected = folderStack.lastOrNull()
-                        preferences.edit().apply {
-                            if (selected == null) remove(ROOT_FOLDER_ID_PREF)
-                            else putString(ROOT_FOLDER_ID_PREF, selected.id)
-                            putString(ROOT_FOLDER_PREF, selected?.name.orEmpty())
-                        }.apply()
-                        rootPreference.summary = selected?.name ?: "전체 폴더"
-                        Toast.makeText(context, "루트 폴더를 저장했습니다.", Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton("취소", null)
-                    .show()
-            }.onFailure {
-                Toast.makeText(context, "폴더 목록을 불러오지 못했습니다: " + it.message, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+    private suspend fun listAllFiles(parentId: String): List<TeldriveFile> = api.listAllFiles(parentId)
+    internal suspend fun listFolderFiles(parentId: String?): List<TeldriveFile> = api.listFolderFiles(parentId)
+    private suspend fun requestFiles(scope: String, parentId: String?, search: String? = null, cursor: String? = null): TeldriveFilesResponse =
+        api.requestFiles(scope, parentId, search, cursor)
+
+    override fun setupPreferenceScreen(screen: PreferenceScreen) = TeldriveSettings(this).setupPreferenceScreen(screen)
 
     private fun TeldriveFile.isVideo(): Boolean {
         val extension = name.substringAfterLast('.', "").lowercase()
@@ -635,15 +452,6 @@ class Teldrive(private val suffix: String) :
     private fun Float.toEpisodeLabel(): String =
         if (this % 1f == 0f) toInt().toString() else toString().trimEnd('0').trimEnd('.')
 
-    private fun String.withoutTrailingMetadata(): String {
-        var result = trim()
-        while (true) {
-            val cleaned = result.replace(TRAILING_METADATA_REGEX, "").trimEnd()
-            if (cleaned == result) return result
-            result = cleaned
-        }
-    }
-
     private fun TeldriveFile.subtitleLanguage(): String {
         val match = LANGUAGE_REGEX.find(name)?.groupValues?.getOrNull(1)?.lowercase()
         return when (match) {
@@ -675,18 +483,18 @@ class Teldrive(private val suffix: String) :
     companion object {
         internal const val EXTRA_SOURCES_COUNT_KEY = "teldrive_extra_sources_count"
         internal const val EXTRA_SOURCES_COUNT_DEFAULT = "3"
-        private const val DISPLAY_NAME_PREF = "teldrive_display_name"
-        private const val API_URL_PREF = "teldrive_api_url"
-        private const val API_KEY_PREF = "teldrive_api_key"
-        private const val ROOT_FOLDER_PREF = "teldrive_root_folder_name"
-        private const val ROOT_FOLDER_ID_PREF = "teldrive_root_folder_id"
-        private const val ROOT_FOLDER_PICKER_PREF = "teldrive_root_folder_picker"
-        private const val FOLDER_STRUCTURE_PREF = "teldrive_folder_structure"
-        private const val FOLDER_STRUCTURE_FLAT = "flat"
-        private const val FOLDER_STRUCTURE_STREAMER = "streamer"
-        private const val FOLDER_ROLE_STREAMER = "streamer"
-        private const val FOLDER_ROLE_ANIME = "anime"
-        private val COVER_FILE_NAMES = listOf(
+        internal const val DISPLAY_NAME_PREF = "teldrive_display_name"
+        internal const val API_URL_PREF = "teldrive_api_url"
+        internal const val API_KEY_PREF = "teldrive_api_key"
+        internal const val ROOT_FOLDER_PREF = "teldrive_root_folder_name"
+        internal const val ROOT_FOLDER_ID_PREF = "teldrive_root_folder_id"
+        internal const val ROOT_FOLDER_PICKER_PREF = "teldrive_root_folder_picker"
+        internal const val FOLDER_STRUCTURE_PREF = "teldrive_folder_structure"
+        internal const val FOLDER_STRUCTURE_FLAT = "flat"
+        internal const val FOLDER_STRUCTURE_STREAMER = "streamer"
+        internal const val FOLDER_ROLE_STREAMER = "streamer"
+        internal const val FOLDER_ROLE_ANIME = "anime"
+        internal val COVER_FILE_NAMES = listOf(
             "poster.jpg", "poster.jpeg", "poster.png", "poster.webp",
             "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
             "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
@@ -705,19 +513,5 @@ class Teldrive(private val suffix: String) :
         private val NUMBERED_FILE_REGEX = Regex("""^\s*(\d{1,3}(?:\.\d{1,2})?)(?=$|[\s._()\[\]-])""")
         private val LANGUAGE_REGEX = Regex("""(?i)(?:[._ -\[])(ko|kor|korean|en|eng|english|ja|jpn|japanese|zh|chi|zho|chinese)(?:[._ -\]]|$)""")
         private val TRAILING_METADATA_REGEX = Regex("""\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*$""")
-    }
-}
-
-class TeldriveFactory : eu.kanade.tachiyomi.animesource.AnimeSourceFactory {
-    override fun createSources(): List<AnimeSource> {
-        val first = Teldrive("1")
-        val count = first.preferences.getString(
-            Teldrive.EXTRA_SOURCES_COUNT_KEY,
-            Teldrive.EXTRA_SOURCES_COUNT_DEFAULT,
-        )?.toIntOrNull()?.coerceIn(1, 10) ?: 3
-        return buildList(count) {
-            add(first)
-            for (index in 2..count) add(Teldrive(index.toString()))
-        }
     }
 }
