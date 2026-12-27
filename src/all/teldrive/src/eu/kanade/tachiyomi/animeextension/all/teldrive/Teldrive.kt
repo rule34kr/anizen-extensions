@@ -277,7 +277,7 @@ class Teldrive(internal val suffix: String) :
         }
 
         val files = if (fetchDetails || fetchSeasons) listFolderFiles(link.id) else emptyList()
-        val updatedAnime = if (fetchDetails) applyNfoMetadata(anime, files, link.id) else anime
+        val updatedAnime = if (fetchDetails) metadataReader.applyNfoMetadata(anime, files, link.id) else anime
         if (!fetchSeasons) return SAnimeSeasonUpdate(updatedAnime, seasons)
 
         val seasonList = loadAnimeFolders(link.id, files)
