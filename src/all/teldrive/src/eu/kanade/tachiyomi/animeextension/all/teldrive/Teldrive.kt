@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animeextension.all.teldrive
 
 import android.content.SharedPreferences
+import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.UnmeteredSource
@@ -193,7 +194,7 @@ class Teldrive(internal val suffix: String) :
                 compareBy<TeldriveFile> { episodeParser.run { it.seasonGroupOrder() }.first }
                     .thenBy { episodeParser.run { it.seasonGroupOrder() }.second }
                     .thenBy { it.parentPath.orEmpty().lowercase() }
-                    .thenBy { it.episodeNumber() ?: Float.MAX_VALUE }
+                    .thenBy { episodeParser.run { it.episodeNumber() } ?: Float.MAX_VALUE }
                     .thenBy { it.name.lowercase() },
             )
 
